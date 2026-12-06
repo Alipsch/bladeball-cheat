@@ -537,43 +537,96 @@ colBtn(ap,"Gold",   220, 160,  30)
 -- activate Combat by default
 switchTab("Combat")
 
+---------------------------------------------------------------- BALL TRACKING
+local function getBall()
+    local folder = Workspace:FindFirstChild("Balls")
+    if folder then
+        local c = folder:GetChildren()
+        if c[1] then return c[1] end
+    end
+    for _, v in ipairs(Workspace:GetChildren()) do
+        if v.Name:lower():find("ball") then
+            if v:IsA("BasePart") or (v:IsA("Model") and v.PrimaryPart) then
+                return v
+            end
+        end
+    end
+    return nil
+end
+
+local function getBallPart()
+    local b = getBall()
+    if not b then return nil end
+    if b:IsA("BasePart") then return b end
+    if b:IsA("Model") then return b.PrimaryPart end
+    return nil
+end
+
+-- Returns true if ball is heading toward player and will arrive within timeThresh seconds
+local function ballHeadingToMe(timeThresh)
+    local root = getHRP()
+    if not root then return false end
+    local bp = getBallPart()
+    if not bp then return false end
+
+    local ballPos = bp.Position
+    local ballVel = bp.AssemblyLinearVelocity
+    local myPos   = root.Position
+    local dist    = (myPos - ballPos).Magnitude
+
+    -- Ball must be within reasonable distance
+    if dist > 60 then return false end
+
+    -- Check if ball velocity is pointing toward player
+    if ballVel.Magnitude < 1 then return false end
+    local toMe = (myPos - ballPos).Unit
+    local dot  = toMe:Dot(ballVel.Unit)
+
+    -- dot > 0.5 means ball is heading roughly toward player
+    if dot < 0.5 then return false end
+
+    -- Predict time to reach player
+    local timeToReach = dist / ballVel.Magnitude
+    return timeToReach <= timeThresh
+end
+
 ---------------------------------------------------------------- MAIN LOOP
-local lastSpam = 0
+local lastSpam    = 0
 local lastAbility = 0
 
 RunService.Heartbeat:Connect(function()
-    -- AutoParry: distance-based fallback
+    -- AutoParry: fires when ball is heading toward player and ~0.4s away
+    -- 0.4s threshold accounts for network latency + server processing
     if CFG.AutoParry then
-        local bp = getBallPos()
-        local root = getHRP()
-        if bp and root and (root.Position-bp).Magnitude <= 12 then
+        if ballHeadingToMe(0.4) then
             doParry()
         end
     end
 
-    -- AutoSpam: rate-limited
+    -- AutoSpam: rate-limited fire regardless of ball direction
     if CFG.AutoSpam then
-        local now=tick()
-        local iv=60/math.max(CFG.SpamRate,1)
-        if now-lastSpam >= iv then
-            lastSpam=now
+        local now = tick()
+        local iv  = 60 / math.max(CFG.SpamRate, 1)
+        if now - lastSpam >= iv then
+            lastSpam = now
             doParry()
         end
     end
 
-    -- Triggerbot
+    -- Triggerbot: fires when ball is within range (no direction check)
     if CFG.Triggerbot then
-        local bp=getBallPos() local root=getHRP()
-        if bp and root and (root.Position-bp).Magnitude<=CFG.TriggerRange then
+        local bp   = getBallPart()
+        local root = getHRP()
+        if bp and root and (root.Position - bp.Position).Magnitude <= CFG.TriggerRange then
             doParry()
         end
     end
 
     -- AutoAbility
     if CFG.AutoAbility and _ability and _ability.Parent then
-        local now=tick()
-        if now-lastAbility>=1 then
-            lastAbility=now
+        local now = tick()
+        if now - lastAbility >= 1 then
+            lastAbility = now
             pcall(function() _ability:FireServer() end)
         end
     end
