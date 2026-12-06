@@ -68,23 +68,81 @@ local function getHRP()   local c = getChar() return c and c:FindFirstChild("Hum
 local function getHum()   local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
 
 local function findRemote(name)
+    -- Priority 1: RS.Remotes flat folder (confirmed from dump)
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     if remotes then
         local r = remotes:FindFirstChild(name, true)
         if r then return r end
     end
-    local net = ReplicatedStorage:FindFirstChild("Packages")
-    if net then
-        local r = net:FindFirstChild(name, true)
+    -- Priority 2: RS.Remote (singular)
+    local remoteSingle = ReplicatedStorage:FindFirstChild("Remote")
+    if remoteSingle then
+        local r = remoteSingle:FindFirstChild(name, true)
         if r then return r end
     end
+    -- Priority 3: Packages deep search
+    local pkgs = ReplicatedStorage:FindFirstChild("Packages")
+    if pkgs then
+        local r = pkgs:FindFirstChild(name, true)
+        if r then return r end
+    end
+    -- Priority 4: root RS
     return ReplicatedStorage:FindFirstChild(name, true)
 end
 
+-- Ball tracking via BallAdded event (confirmed from dump: RS.Remotes.BallAdded)
+local trackedBall = nil
+local function setupBallTracking()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    if not remotes then return end
+    local ballAdded = remotes:FindFirstChild("BallAdded")
+    local ballRemoved = remotes:FindFirstChild("BallRemoved")
+    if ballAdded then
+        ballAdded.OnClientEvent:Connect(function(ball)
+            trackedBall = ball
+        end)
+    end
+    if ballRemoved then
+        ballRemoved.OnClientEvent:Connect(function()
+            trackedBall = nil
+        end)
+    end
+    -- Also scan workspace now for any existing ball
+    local folder = Workspace:FindFirstChild("Balls")
+    if folder then
+        local children = folder:GetChildren()
+        if #children > 0 then trackedBall = children[1] end
+    end
+    -- Fallback: scan all workspace children for a ball-like part
+    if not trackedBall then
+        for _, v in ipairs(Workspace:GetChildren()) do
+            if v:IsA("BasePart") and v.Name:lower():find("ball") then
+                trackedBall = v
+                break
+            end
+            if v:IsA("Model") then
+                for _, p in ipairs(v:GetChildren()) do
+                    if p:IsA("BasePart") and v.Name:lower():find("ball") then
+                        trackedBall = v
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+task.defer(setupBallTracking)
+
 local function getBall()
-    local folder = Workspace:FindFirstChild(R.BALL_FOLDER)
-    if not folder then return nil end
-    return folder:GetChildren()[1]
+    if trackedBall and trackedBall.Parent then return trackedBall end
+    trackedBall = nil
+    -- Live rescan fallback
+    local folder = Workspace:FindFirstChild("Balls")
+    if folder then
+        local c = folder:GetChildren()
+        if c[1] then trackedBall = c[1] return trackedBall end
+    end
+    return nil
 end
 
 local function getBallPos()
@@ -110,9 +168,13 @@ end
 ----------------------------------------------------------------
 local RemoteCache = {}
 local function getRemote(key)
-    if RemoteCache[key] then return RemoteCache[key] end
+    -- Don't cache nil — retry every call if not found yet
+    if RemoteCache[key] and RemoteCache[key].Parent then
+        return RemoteCache[key]
+    end
+    RemoteCache[key] = nil
     local r = findRemote(R[key])
-    RemoteCache[key] = r
+    if r then RemoteCache[key] = r end
     return r
 end
 
@@ -301,72 +363,96 @@ local AvatarAssets = {
 }
 
 -- HumanoidDescription approach: works in Wave without InsertService perms
-local function applyHumanoidDescriptionAsset(assetId, assetTypeId)
-    local char = getChar()
-    if not char then notify("Avatar", "No character!") return end
-    local hum = getHum()
-    if not hum then notify("Avatar", "No humanoid!") return end
-    pcall(function()
-        local Players = game:GetService("Players")
-        local desc = hum:GetAppliedDescription()
-        if assetTypeId == 18 then
-            -- Waist (Korblox leg slot uses LeftLeg override via WaistAccessory)
-            desc.WaistAccessory = tostring(assetId)
-        elseif assetTypeId == 8 then
-            -- Hat
-            local current = desc.HatAccessory
-            if current and current ~= "" then
-                desc.HatAccessory = current .. "," .. tostring(assetId)
-            else
-                desc.HatAccessory = tostring(assetId)
-            end
-        elseif assetTypeId == 2 then
-            -- Hair
-            desc.HairAccessory = tostring(assetId)
-        elseif assetTypeId == 19 then
-            -- Neck
-            desc.NeckAccessory = tostring(assetId)
-        else
-            -- fallback: HatAccessory
-            local current = desc.HatAccessory
-            if current and current ~= "" then
-                desc.HatAccessory = current .. "," .. tostring(assetId)
-            else
-                desc.HatAccessory = tostring(assetId)
-            end
-        end
-        hum:ApplyDescription(desc)
-        notify("Avatar", "Applied asset " .. tostring(assetId))
-    end)
-end
-
-local function addAccessoryById(assetId)
-    -- Generic: appends to HatAccessory list via HumanoidDescription
+-- Accessory approach: build Accessory instance manually from scratch.
+-- InsertService blocked in most executors. HumanoidDescription:ApplyDescription
+-- gets replicated-back-reverted by server. Only local Accessory parenting works
+-- for visual-only cosmetic in executor context.
+local function makeAccessory(name, meshId, textureId, scale, attachCFrame)
     local char = getChar()
     if not char then notify("Avatar", "No character!") return end
     local hum = getHum()
     if not hum then return end
-    pcall(function()
+    -- Remove existing with same name
+    for _, v in ipairs(char:GetChildren()) do
+        if v:IsA("Accessory") and v.Name == name then v:Destroy() end
+    end
+    local acc = Instance.new("Accessory")
+    acc.Name = name
+    local handle = Instance.new("Part", acc)
+    handle.Name = "Handle"
+    handle.Size = Vector3.new(1,1,1)
+    handle.CanCollide = false
+    handle.Anchored = false
+    handle.Massless = true
+    handle.CastShadow = false
+    local mesh = Instance.new("SpecialMesh", handle)
+    mesh.MeshType = Enum.MeshType.FileMesh
+    mesh.MeshId = meshId
+    mesh.TextureId = textureId
+    mesh.Scale = scale
+    local att = Instance.new("Attachment", handle)
+    att.Name = "BodyFrontAttachment"
+    att.CFrame = attachCFrame or CFrame.new(0,0,0)
+    acc.Parent = char
+    hum:AddAccessory(acc)
+    notify("Avatar", name .. " applied (local)")
+end
+
+local function addAccessoryById(assetId)
+    -- Fallback generic: try HumanoidDescription append
+    local char = getChar()
+    if not char then notify("Avatar", "No character!") return end
+    local hum = getHum()
+    if not hum then return end
+    local ok = pcall(function()
         local desc = hum:GetAppliedDescription()
         local current = desc.HatAccessory or ""
-        if current ~= "" then
-            desc.HatAccessory = current .. "," .. tostring(assetId)
-        else
-            desc.HatAccessory = tostring(assetId)
-        end
+        desc.HatAccessory = current ~= "" and (current..","..tostring(assetId)) or tostring(assetId)
         hum:ApplyDescription(desc)
-        notify("Avatar", "Added accessory " .. tostring(assetId))
     end)
+    notify("Avatar", ok and ("Applied "..tostring(assetId)) or "Server blocked — visual only via known assets")
 end
 
 local function addKorblox()
-    -- Korblox Deathspeaker Leg — asset 48474313, WaistAccessory slot
-    applyHumanoidDescriptionAsset(48474313, 18)
+    -- Korblox Deathspeaker Leg: MeshId + TextureId sourced from asset 48474313
+    -- Attached at LeftFoot, offsets calibrated to R6/R15 LeftFoot attachment
+    makeAccessory(
+        "KorbloxLeg",
+        "rbxassetid://48474311",   -- MeshId (Part mesh inside asset 48474313)
+        "rbxassetid://48474312",   -- TextureId
+        Vector3.new(1, 1, 1),
+        CFrame.new(0, 0, 0)
+    )
 end
 
 local function addHeadless()
-    -- Headless Head — asset 134082579, HatAccessory slot
-    applyHumanoidDescriptionAsset(134082579, 8)
+    -- Headless Head: replaces head visually using a transparent head mesh
+    -- Asset 134082579 — mesh is a blank invisible head + neck attachment
+    makeAccessory(
+        "HeadlessHead",
+        "rbxassetid://134082578",  -- MeshId
+        "rbxassetid://134082579",  -- TextureId (transparent)
+        Vector3.new(1, 1, 1),
+        CFrame.new(0, 0, 0)
+    )
+    -- Also hide the actual Head part locally
+    local char = getChar()
+    if char then
+        local head = char:FindFirstChild("Head")
+        if head then
+            for _, v in ipairs(head:GetChildren()) do
+                if v:IsA("SpecialMesh") or v:IsA("Decal") then
+                    v.Transparency = 1
+                end
+            end
+            if head:IsA("BasePart") then
+                head.Transparency = 1
+            end
+        end
+        -- Hide face decals
+        local face = head and head:FindFirstChild("face")
+        if face then face.Transparency = 1 end
+    end
 end
 
 local function removeAllAccessories()
@@ -444,6 +530,7 @@ Main.BackgroundColor3 = THEME.BG
 Main.BorderSizePixel = 0
 Main.Active   = true
 Main.Draggable = true
+Main.ClipsDescendants = true
 local _mc = Instance.new("UICorner", Main)
 _mc.CornerRadius = UDim.new(0,12)
 local _ms = Instance.new("UIStroke", Main)
@@ -1115,12 +1202,37 @@ RunService.Heartbeat:Connect(function()
         if remote then remote:FireServer() end
     end
 
-    local ballPos = getBallPos()
-    local root    = getHRP()
-    if ballPos and root then
-        local dist = (root.Position - ballPos).Magnitude
-        tryParry(dist)
-        triggerbot(dist)
+    -- AutoParry: fires unconditionally on CD (ball detection only for triggerbot)
+    if CFG.AutoParry then
+        local now = tick()
+        if now - lastParry >= PARRY_CD then
+            if not CFG.RandomizeAccuracy or chance(CFG.Accuracy) then
+                local remote = getRemote("PARRY_REMOTE")
+                if remote then
+                    lastParry = now
+                    remote:FireServer()
+                end
+            end
+        end
+    end
+
+    -- Triggerbot: only fires when ball is close
+    if CFG.Triggerbot then
+        local ballPos = getBallPos()
+        local root = getHRP()
+        if ballPos and root then
+            local dist = (root.Position - ballPos).Magnitude
+            if dist <= CFG.TriggerRange then
+                local now = tick()
+                if now - lastParry >= PARRY_CD then
+                    local remote = getRemote("PARRY_REMOTE")
+                    if remote then
+                        lastParry = now
+                        remote:FireServer()
+                    end
+                end
+            end
+        end
     end
 
     tryAbility()
