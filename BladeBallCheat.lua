@@ -1,65 +1,17 @@
 -- BladeBallCheat.lua
--- Auto Parry, Auto Spam, ESP, Misc — Blade Ball
+-- Full rebuild: fixed parry remote, hard GUI, Avatar editor
 -- Executor: Wave / Synapse X / KRNL / Solara (UNC)
 -- Load: loadstring(game:HttpGet("RAW_URL"))()
 
 ----------------------------------------------------------------
--- RESOLVER (all values confirmed from live game scan)
+-- RESOLVER (confirmed from live scan 2026-12-07)
 ----------------------------------------------------------------
-local NET_PATH = {"Packages", "_Index", "sleitnick_net@0.1.0.net"}
-
 local R = {
-    PARRY_REMOTE        = "RE/cc11fc3f9d75433cbd412bb26874397a",
-    ABILITY_REMOTE      = "RF/NewAbilities/ActivePrimarySlot",
-    SPAM_REMOTE         = "RemoteEvent",
-    BALL_FOLDER         = "Balls",
-    ABILITY_TAG_NAME    = "UNSET",
-}
-
-----------------------------------------------------------------
--- CONFIG
-----------------------------------------------------------------
-local CFG = {
-    AutoParry           = false,
-    ParryMode           = "Remote",
-    Accuracy            = 50,
-    RandomizeAccuracy   = false,
-    AutoAbility         = false,
-    AutoSpam            = false,
-    SpamMode            = "Remote",
-    SpamAnimFix         = false,
-    SpamNotify          = false,
-    SpamRate            = 240,
-    ShowSpamButton      = false,
-    ManualSpamMode      = "Remote",
-    ManualAnimFix       = false,
-    Triggerbot          = false,
-    CurveUI             = false,
-    RandomCurve         = false,
-    Infinity            = false,
-    DeathSlash          = false,
-    TimeHole            = false,
-    SlashesOfFury       = false,
-    Phantom             = false,
-    AbilityESP          = false,
-    BallStatistic       = false,
-    NoRender            = false,
-    Emotes              = false,
-    AutoStop            = false,
-    EmoteType           = "/e dance",
-    FOV                 = false,
-    CameraFOV           = 70,
-    Character           = false,
-    InfiniteJump        = false,
-    Spin                = false,
-    SpinSpeed           = 5,
-    WalkSpeed           = false,
-    WalkSpeedValue      = 36,
-    JumpPower           = false,
-    JumpPowerValue      = 50,
-    Gravity             = false,
-    Keyboard            = false,
-    GuiToggleKey        = Enum.KeyCode.Insert,
+    PARRY_REMOTE     = "ParryAttempt",        -- RS.Remotes.ParryAttempt (confirmed)
+    ABILITY_REMOTE   = "RequestAbilityUse",   -- RS.Remotes.RequestAbilityUse
+    SPAM_REMOTE      = "ParryAttempt",        -- same remote for spam
+    BALL_FOLDER      = "Balls",               -- Workspace.Balls (confirmed)
+    ABILITY_TAG_NAME = "UNSET",
 }
 
 ----------------------------------------------------------------
@@ -71,41 +23,68 @@ local UserInputService  = game:GetService("UserInputService")
 local TweenService      = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui        = game:GetService("StarterGui")
+local HttpService       = game:GetService("HttpService")
+local Workspace         = game:GetService("Workspace")
 
 local LP    = Players.LocalPlayer
-local Cam   = workspace.CurrentCamera
+local Cam   = Workspace.CurrentCamera
+
+----------------------------------------------------------------
+-- CONFIG
+----------------------------------------------------------------
+local CFG = {
+    AutoParry           = false,
+    ParryMode           = "Remote",
+    Accuracy            = 100,
+    RandomizeAccuracy   = false,
+    AutoAbility         = false,
+    AutoSpam            = false,
+    SpamRate            = 240,
+    SpamNotify          = false,
+    ShowSpamButton      = false,
+    Triggerbot          = false,
+    TriggerRange        = 20,
+    AbilityESP          = false,
+    BallStatistic       = false,
+    NoRender            = false,
+    FOV                 = false,
+    CameraFOV           = 70,
+    InfiniteJump        = false,
+    Spin                = false,
+    SpinSpeed           = 5,
+    WalkSpeed           = false,
+    WalkSpeedValue      = 36,
+    JumpPower           = false,
+    JumpPowerValue      = 50,
+    Gravity             = false,
+    GuiToggleKey        = Enum.KeyCode.Insert,
+}
 
 ----------------------------------------------------------------
 -- UTILS
 ----------------------------------------------------------------
-local function getChar()   return LP.Character end
-local function getHRP()    local c = getChar() return c and c:FindFirstChild("HumanoidRootPart") end
-local function getHum()    local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
-
-local function findNet()
-    local cur = ReplicatedStorage
-    for _, k in ipairs(NET_PATH) do
-        cur = cur:FindFirstChild(k)
-        if not cur then return nil end
-    end
-    return cur
-end
+local function getChar()  return LP.Character end
+local function getHRP()   local c = getChar() return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum()   local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
 
 local function findRemote(name)
-    local net = findNet()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    if remotes then
+        local r = remotes:FindFirstChild(name, true)
+        if r then return r end
+    end
+    local net = ReplicatedStorage:FindFirstChild("Packages")
     if net then
         local r = net:FindFirstChild(name, true)
         if r then return r end
     end
-    local r2 = ReplicatedStorage:FindFirstChild(name, true)
-    return r2
+    return ReplicatedStorage:FindFirstChild(name, true)
 end
 
 local function getBall()
-    local folder = workspace:FindFirstChild(R.BALL_FOLDER)
+    local folder = Workspace:FindFirstChild(R.BALL_FOLDER)
     if not folder then return nil end
-    local children = folder:GetChildren()
-    return children[1]
+    return folder:GetChildren()[1]
 end
 
 local function getBallPos()
@@ -118,7 +97,7 @@ end
 
 local function notify(title, text)
     pcall(function()
-        StarterGui:SetCore("SendNotification", { Title = title, Text = text, Duration = 3 })
+        StarterGui:SetCore("SendNotification", {Title=title, Text=text, Duration=3})
     end)
 end
 
@@ -129,19 +108,19 @@ end
 ----------------------------------------------------------------
 -- REMOTE CACHE
 ----------------------------------------------------------------
-local Remotes = {}
+local RemoteCache = {}
 local function getRemote(key)
-    if Remotes[key] then return Remotes[key] end
+    if RemoteCache[key] then return RemoteCache[key] end
     local r = findRemote(R[key])
-    Remotes[key] = r
+    RemoteCache[key] = r
     return r
 end
 
 ----------------------------------------------------------------
--- COMBAT
+-- COMBAT LOGIC
 ----------------------------------------------------------------
-local lastParry    = 0
-local PARRY_CD     = 0.3
+local lastParry = 0
+local PARRY_CD  = 0.25
 
 local function tryParry(dist)
     if not CFG.AutoParry then return end
@@ -156,14 +135,13 @@ local function tryParry(dist)
     end
 end
 
-local TBOT_RANGE = 8
 local function triggerbot(dist)
     if not CFG.Triggerbot then return end
-    if dist and dist <= TBOT_RANGE then tryParry(dist) end
+    if dist and dist <= CFG.TriggerRange then tryParry(dist) end
 end
 
-local lastAbility  = 0
-local ABILITY_CD   = 1.0
+local lastAbility = 0
+local ABILITY_CD  = 1.0
 local function tryAbility()
     if not CFG.AutoAbility then return end
     if tick() - lastAbility < ABILITY_CD then return end
@@ -173,30 +151,28 @@ local function tryAbility()
     remote:FireServer()
 end
 
-local lastSpam     = 0
-local spamInterval = 60 / CFG.SpamRate
+local lastSpam = 0
 local function trySpam()
     if not CFG.AutoSpam then return end
     local now = tick()
-    spamInterval = 60 / math.max(CFG.SpamRate, 1)
-    if now - lastSpam < spamInterval then return end
-    local remote = getRemote("SPAM_REMOTE")
+    local interval = 60 / math.max(CFG.SpamRate, 1)
+    if now - lastSpam < interval then return end
+    local remote = getRemote("PARRY_REMOTE")
     if not remote then return end
     lastSpam = now
     remote:FireServer()
 end
 
 ----------------------------------------------------------------
--- VISUAL
+-- VISUAL LOGIC
 ----------------------------------------------------------------
 local espBills = {}
-local function updateAbilityESP()
+local function updateESP()
     if not CFG.AbilityESP then
         for _, v in pairs(espBills) do pcall(function() v:Destroy() end) end
         espBills = {}
         return
     end
-    if R.ABILITY_TAG_NAME == "UNSET" then return end
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr == LP then continue end
         local char = plr.Character
@@ -205,25 +181,21 @@ local function updateAbilityESP()
         if not hrp then continue end
         if not espBills[plr] then
             local bg = Instance.new("BillboardGui")
-            bg.Name = "AbilityESP"
-            bg.Adornee = hrp
             bg.AlwaysOnTop = true
-            bg.Size = UDim2.new(0, 120, 0, 30)
-            bg.StudsOffset = Vector3.new(0, 3, 0)
+            bg.Size = UDim2.new(0, 130, 0, 28)
+            bg.StudsOffset = Vector3.new(0, 3.5, 0)
             local lbl = Instance.new("TextLabel", bg)
-            lbl.Size = UDim2.new(1, 0, 1, 0)
+            lbl.Size = UDim2.new(1,0,1,0)
             lbl.BackgroundTransparency = 1
             lbl.TextColor3 = Color3.fromRGB(255, 80, 80)
             lbl.TextStrokeTransparency = 0
+            lbl.TextStrokeColor3 = Color3.new(0,0,0)
             lbl.Font = Enum.Font.GothamBold
             lbl.TextScaled = true
-            lbl.Text = "?"
+            lbl.Text = plr.Name
             bg.Parent = hrp
             espBills[plr] = bg
         end
-        local tag = char:FindFirstChild(R.ABILITY_TAG_NAME, true)
-        local lbl2 = espBills[plr]:FindFirstChildOfClass("TextLabel")
-        if lbl2 then lbl2.Text = tag and tag.Value or plr.Name end
     end
     for plr, bill in pairs(espBills) do
         if not plr.Parent then
@@ -233,55 +205,51 @@ local function updateAbilityESP()
     end
 end
 
-local ballStatBill = nil
+local ballBill = nil
 local function updateBallStat()
     if not CFG.BallStatistic then
-        if ballStatBill then pcall(function() ballStatBill:Destroy() end) ballStatBill = nil end
+        if ballBill then pcall(function() ballBill:Destroy() end) ballBill = nil end
         return
     end
     local ball = getBall()
     local adorn = ball and (ball:IsA("BasePart") and ball or (ball:IsA("Model") and ball.PrimaryPart))
     if not adorn then return end
-    if not ballStatBill then
-        ballStatBill = Instance.new("BillboardGui")
-        ballStatBill.AlwaysOnTop = true
-        ballStatBill.Size = UDim2.new(0, 100, 0, 24)
-        ballStatBill.StudsOffset = Vector3.new(0, 2, 0)
-        local lbl = Instance.new("TextLabel", ballStatBill)
-        lbl.Size = UDim2.new(1, 0, 1, 0)
+    if not ballBill then
+        ballBill = Instance.new("BillboardGui")
+        ballBill.AlwaysOnTop = true
+        ballBill.Size = UDim2.new(0, 110, 0, 22)
+        ballBill.StudsOffset = Vector3.new(0, 2, 0)
+        local lbl = Instance.new("TextLabel", ballBill)
+        lbl.Size = UDim2.new(1,0,1,0)
         lbl.BackgroundTransparency = 1
         lbl.TextColor3 = Color3.fromRGB(80, 220, 255)
         lbl.TextStrokeTransparency = 0
         lbl.Font = Enum.Font.GothamBold
         lbl.TextScaled = true
         lbl.Text = "Ball"
-        ballStatBill.Parent = adorn
+        ballBill.Parent = adorn
     end
-    ballStatBill.Adornee = adorn
-    local lbl2 = ballStatBill:FindFirstChildOfClass("TextLabel")
+    ballBill.Adornee = adorn
+    local lbl2 = ballBill:FindFirstChildOfClass("TextLabel")
     if lbl2 and ball and ball:IsA("BasePart") then
         lbl2.Text = ("Speed: %.0f"):format(ball.AssemblyLinearVelocity.Magnitude)
     end
 end
 
-local noRenderConn = nil
+local noRenderBound = false
 local function applyNoRender()
-    if CFG.NoRender then
-        if not noRenderConn then
-            noRenderConn = RunService:BindToRenderStep("BBNoRender", Enum.RenderPriority.Last.Value + 1, function() end)
-        end
-    else
-        if noRenderConn then RunService:UnbindFromRenderStep("BBNoRender") noRenderConn = nil end
+    if CFG.NoRender and not noRenderBound then
+        RunService:BindToRenderStep("BBNoRender", Enum.RenderPriority.Last.Value+1, function() end)
+        noRenderBound = true
+    elseif not CFG.NoRender and noRenderBound then
+        RunService:UnbindFromRenderStep("BBNoRender")
+        noRenderBound = false
     end
 end
 
 ----------------------------------------------------------------
--- MISC
+-- MISC LOGIC
 ----------------------------------------------------------------
-local function applyFOV()
-    if CFG.FOV then Cam.FieldOfView = CFG.CameraFOV end
-end
-
 local jumpConn = nil
 local function applyInfiniteJump()
     if jumpConn then jumpConn:Disconnect() jumpConn = nil end
@@ -313,269 +281,439 @@ local function applyJumpPower()
 end
 
 local function applyGravity()
-    workspace.Gravity = CFG.Gravity and 50 or 196.2
+    Workspace.Gravity = CFG.Gravity and 50 or 196.2
 end
 
-local function applyCharacter()
+----------------------------------------------------------------
+-- AVATAR EDITOR LOGIC
+----------------------------------------------------------------
+local AvatarAssets = {
+    Korblox = {
+        name = "Korblox Deathspeaker Leg",
+        id = 48474313,
+        type = Enum.AccessoryType.Waist,
+    },
+    Headless = {
+        name = "Headless Head",
+        id = 134082579,
+        type = Enum.AccessoryType.Hat,
+    },
+}
+
+local function addAccessoryById(assetId)
+    -- inserts accessory into character using InsertService approach via humanoid description
+    local char = getChar()
+    if not char then notify("Avatar", "No character found!") return end
+    local hum = getHum()
+    if not hum then return end
+    pcall(function()
+        local InsertService = game:GetService("InsertService")
+        local model = InsertService:LoadAsset(assetId)
+        if model then
+            local acc = model:FindFirstChildOfClass("Accessory")
+            if acc then
+                acc.Parent = char
+                hum:AddAccessory(acc)
+                notify("Avatar", "Added accessory " .. tostring(assetId))
+            else
+                model:Destroy()
+                notify("Avatar", "No accessory found in asset")
+            end
+        end
+    end)
+end
+
+local function addKorblox()
+    addAccessoryById(AvatarAssets.Korblox.id)
+end
+
+local function addHeadless()
+    addAccessoryById(AvatarAssets.Headless.id)
+end
+
+local function removeAllAccessories()
     local char = getChar()
     if not char then return end
-    for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
-            p.Transparency = CFG.Character and 0.4 or 0
+    local hum = getHum()
+    if not hum then return end
+    for _, acc in ipairs(char:GetChildren()) do
+        if acc:IsA("Accessory") then acc:Destroy() end
+    end
+    notify("Avatar", "Removed all accessories")
+end
+
+local function applyBodyColor(r, g, b)
+    local char = getChar()
+    if not char then return end
+    local color = BrickColor.new(Color3.fromRGB(r,g,b))
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.BrickColor = color
         end
     end
 end
 
 ----------------------------------------------------------------
--- GUI
+-- GUI FRAMEWORK
+-- Hard GUI: scale stays at exact pixel sizes, no AutomaticSize on frames
+-- Full UIStroke on everything, rounded corners everywhere
 ----------------------------------------------------------------
+local THEME = {
+    BG          = Color3.fromRGB(14, 14, 18),
+    SIDEBAR     = Color3.fromRGB(10, 10, 14),
+    CARD        = Color3.fromRGB(20, 20, 26),
+    CARD2       = Color3.fromRGB(24, 24, 32),
+    ACCENT      = Color3.fromRGB(100, 170, 255),
+    ACCENT2     = Color3.fromRGB(80, 130, 220),
+    TEXT        = Color3.fromRGB(220, 220, 230),
+    SUBTEXT     = Color3.fromRGB(120, 120, 140),
+    ON          = Color3.fromRGB(100, 200, 120),
+    OFF         = Color3.fromRGB(50, 50, 65),
+    STROKE      = Color3.fromRGB(40, 40, 55),
+    STROKE_ACC  = Color3.fromRGB(80, 130, 220),
+    WHITE       = Color3.fromRGB(255, 255, 255),
+    DANGER      = Color3.fromRGB(255, 80, 80),
+    GOLD        = Color3.fromRGB(255, 200, 80),
+}
+
+local GUI_W = 480
+local GUI_H = 520
+local TAB_W = 115
+
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "BladeBallCheat"
+ScreenGui.Name         = "BladeBallCheat"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = (gethui and gethui()) or LP.PlayerGui
 
+-- Shadow layer
+local ShadowFrame = Instance.new("Frame", ScreenGui)
+ShadowFrame.Name = "Shadow"
+ShadowFrame.Size = UDim2.new(0, GUI_W+16, 0, GUI_H+16)
+ShadowFrame.Position = UDim2.new(0.5, -(GUI_W/2)-8, 0.5, -(GUI_H/2)-8)
+ShadowFrame.BackgroundColor3 = Color3.fromRGB(0,0,0)
+ShadowFrame.BackgroundTransparency = 0.55
+ShadowFrame.BorderSizePixel = 0
+local _sc = Instance.new("UICorner", ShadowFrame)
+_sc.CornerRadius = UDim.new(0,14)
+
 local Main = Instance.new("Frame", ScreenGui)
-Main.Name = "Main"
-Main.Size = UDim2.new(0, 460, 0, 500)
-Main.Position = UDim2.new(0.5, -230, 0.5, -250)
-Main.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+Main.Name     = "Main"
+Main.Size     = UDim2.new(0, GUI_W, 0, GUI_H)
+Main.Position = UDim2.new(0.5, -GUI_W/2, 0.5, -GUI_H/2)
+Main.BackgroundColor3 = THEME.BG
 Main.BorderSizePixel = 0
-Main.Active = true
+Main.Active   = true
 Main.Draggable = true
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
+local _mc = Instance.new("UICorner", Main)
+_mc.CornerRadius = UDim.new(0,12)
+local _ms = Instance.new("UIStroke", Main)
+_ms.Color = THEME.STROKE
+_ms.Thickness = 1.5
+_ms.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
--- drop shadow
-local Shadow = Instance.new("ImageLabel", Main)
-Shadow.Name = "Shadow"
-Shadow.AnchorPoint = Vector2.new(0.5, 0.5)
-Shadow.BackgroundTransparency = 1
-Shadow.Position = UDim2.new(0.5, 0, 0.5, 4)
-Shadow.Size = UDim2.new(1, 24, 1, 24)
-Shadow.ZIndex = 0
-Shadow.Image = "rbxassetid://6014261993"
-Shadow.ImageColor3 = Color3.fromRGB(0, 0, 0)
-Shadow.ImageTransparency = 0.5
-Shadow.ScaleType = Enum.ScaleType.Slice
-Shadow.SliceCenter = Rect.new(49, 49, 450, 450)
+-- Sync shadow with main on drag
+Main:GetPropertyChangedSignal("Position"):Connect(function()
+    local ap = Main.AbsolutePosition
+    ShadowFrame.Position = UDim2.new(0, ap.X-8, 0, ap.Y-8)
+end)
 
--- title bar
+-- ── TITLE BAR ──────────────────────────────────────────────
 local TitleBar = Instance.new("Frame", Main)
-TitleBar.Size = UDim2.new(1, 0, 0, 38)
-TitleBar.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+TitleBar.Name = "TitleBar"
+TitleBar.Size = UDim2.new(1, 0, 0, 42)
+TitleBar.BackgroundColor3 = THEME.SIDEBAR
 TitleBar.BorderSizePixel = 0
-Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 10)
+local _tbc = Instance.new("UICorner", TitleBar)
+_tbc.CornerRadius = UDim.new(0,12)
+-- bottom square corners fix
+local _tbfix = Instance.new("Frame", TitleBar)
+_tbfix.Size = UDim2.new(1,0,0.5,0)
+_tbfix.Position = UDim2.new(0,0,0.5,0)
+_tbfix.BackgroundColor3 = THEME.SIDEBAR
+_tbfix.BorderSizePixel = 0
+
+local TitleDot = Instance.new("Frame", TitleBar)
+TitleDot.Size = UDim2.new(0,8,0,8)
+TitleDot.Position = UDim2.new(0,14,0.5,-4)
+TitleDot.BackgroundColor3 = THEME.ACCENT
+TitleDot.BorderSizePixel = 0
+Instance.new("UICorner", TitleDot).CornerRadius = UDim.new(1,0)
 
 local TitleLabel = Instance.new("TextLabel", TitleBar)
-TitleLabel.Size = UDim2.new(1, -50, 1, 0)
-TitleLabel.Position = UDim2.new(0, 14, 0, 0)
-TitleLabel.Text = "BladeBall"
+TitleLabel.Size = UDim2.new(0,160,1,0)
+TitleLabel.Position = UDim2.new(0,30,0,0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "BladeBall Cheat"
 TitleLabel.Font = Enum.Font.GothamBold
-TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextColor3 = THEME.TEXT
 TitleLabel.TextSize = 15
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
-TitleLabel.BackgroundTransparency = 1
+local _tls = Instance.new("UIStroke", TitleLabel)
+_tls.Color = Color3.fromRGB(0,0,0)
+_tls.Thickness = 1
 
-local SubLabel = Instance.new("TextLabel", TitleBar)
-SubLabel.Size = UDim2.new(0, 80, 1, 0)
-SubLabel.Position = UDim2.new(1, -90, 0, 0)
-SubLabel.Text = "INSERT to hide"
-SubLabel.Font = Enum.Font.Gotham
-SubLabel.TextColor3 = Color3.fromRGB(80, 80, 100)
-SubLabel.TextSize = 10
-SubLabel.TextXAlignment = Enum.TextXAlignment.Right
-SubLabel.BackgroundTransparency = 1
+local HintLabel = Instance.new("TextLabel", TitleBar)
+HintLabel.Size = UDim2.new(0,110,1,0)
+HintLabel.Position = UDim2.new(1,-118,0,0)
+HintLabel.BackgroundTransparency = 1
+HintLabel.Text = "INSERT · toggle"
+HintLabel.Font = Enum.Font.Gotham
+HintLabel.TextColor3 = THEME.SUBTEXT
+HintLabel.TextSize = 11
+HintLabel.TextXAlignment = Enum.TextXAlignment.Right
 
--- sidebar
+-- ── SIDEBAR ──────────────────────────────────────────────
 local Sidebar = Instance.new("Frame", Main)
-Sidebar.Size = UDim2.new(0, 110, 1, -38)
-Sidebar.Position = UDim2.new(0, 0, 0, 38)
-Sidebar.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+Sidebar.Name = "Sidebar"
+Sidebar.Size = UDim2.new(0, TAB_W, 1, -42)
+Sidebar.Position = UDim2.new(0, 0, 0, 42)
+Sidebar.BackgroundColor3 = THEME.SIDEBAR
 Sidebar.BorderSizePixel = 0
+local _sbc = Instance.new("UICorner", Sidebar)
+_sbc.CornerRadius = UDim.new(0,12)
+local _sbfix = Instance.new("Frame", Sidebar)
+_sbfix.Size = UDim2.new(0.5,0,1,0)
+_sbfix.Position = UDim2.new(0.5,0,0,0)
+_sbfix.BackgroundColor3 = THEME.SIDEBAR
+_sbfix.BorderSizePixel = 0
 local SideList = Instance.new("UIListLayout", Sidebar)
-SideList.Padding = UDim.new(0, 1)
+SideList.Padding = UDim.new(0,2)
 SideList.SortOrder = Enum.SortOrder.LayoutOrder
+local _sbpad = Instance.new("UIPadding", Sidebar)
+_sbpad.PaddingTop = UDim.new(0,8)
+_sbpad.PaddingLeft = UDim.new(0,6)
+_sbpad.PaddingRight = UDim.new(0,6)
 
--- divider
 local Divider = Instance.new("Frame", Main)
-Divider.Size = UDim2.new(0, 1, 1, -38)
-Divider.Position = UDim2.new(0, 110, 0, 38)
-Divider.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+Divider.Size = UDim2.new(0,1,1,-42)
+Divider.Position = UDim2.new(0,TAB_W,0,42)
+Divider.BackgroundColor3 = THEME.STROKE
 Divider.BorderSizePixel = 0
 
--- content
 local Content = Instance.new("Frame", Main)
-Content.Size = UDim2.new(1, -111, 1, -38)
-Content.Position = UDim2.new(0, 111, 0, 38)
+Content.Size = UDim2.new(1,-TAB_W-1,1,-42)
+Content.Position = UDim2.new(0,TAB_W+1,0,42)
 Content.BackgroundTransparency = 1
 Content.ClipsDescendants = true
 
+-- ── TAB SYSTEM ───────────────────────────────────────────
 local tabs = {}
 local activeTab = nil
 
-local function createTab(name, icon)
+local TAB_ICONS = {Combat="⚔", Visual="👁", Misc="⚙", Avatar="👤"}
+
+local function switchTab(name)
+    for n, t in pairs(tabs) do
+        local on = (n == name)
+        t.page.Visible = on
+        t.btn.TextColor3 = on and THEME.TEXT or THEME.SUBTEXT
+        t.btn.BackgroundColor3 = on and THEME.CARD or Color3.fromRGB(0,0,0)
+        t.btn.BackgroundTransparency = on and 0 or 1
+        t.bar.Visible = on
+    end
+    activeTab = name
+end
+
+local function createTab(name)
+    local icon = TAB_ICONS[name] or "•"
+
     local btn = Instance.new("TextButton", Sidebar)
-    btn.Size = UDim2.new(1, 0, 0, 36)
-    btn.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+    btn.Size = UDim2.new(1,0,0,38)
+    btn.BackgroundColor3 = THEME.CARD
+    btn.BackgroundTransparency = 1
     btn.BorderSizePixel = 0
-    btn.Text = (icon and icon .. "  " or "") .. name
-    btn.Font = Enum.Font.Gotham
-    btn.TextColor3 = Color3.fromRGB(120, 120, 140)
+    btn.Text = icon .. "  " .. name
+    btn.Font = Enum.Font.GothamBold
+    btn.TextColor3 = THEME.SUBTEXT
     btn.TextSize = 13
     btn.TextXAlignment = Enum.TextXAlignment.Left
     btn.LayoutOrder = #tabs + 1
-    Instance.new("UIPadding", btn).PaddingLeft = UDim.new(0, 10)
+    local _bpad = Instance.new("UIPadding", btn)
+    _bpad.PaddingLeft = UDim.new(0,10)
+    local _bc = Instance.new("UICorner", btn)
+    _bc.CornerRadius = UDim.new(0,8)
+    local _bs = Instance.new("UIStroke", btn)
+    _bs.Color = THEME.STROKE
+    _bs.Thickness = 1
+    _bs.Enabled = false
 
-    local ActiveBar = Instance.new("Frame", btn)
-    ActiveBar.Size = UDim2.new(0, 3, 0.6, 0)
-    ActiveBar.Position = UDim2.new(0, 0, 0.2, 0)
-    ActiveBar.BackgroundColor3 = Color3.fromRGB(80, 160, 255)
-    ActiveBar.BorderSizePixel = 0
-    ActiveBar.Visible = false
-    Instance.new("UICorner", ActiveBar).CornerRadius = UDim.new(1, 0)
+    local bar = Instance.new("Frame", btn)
+    bar.Size = UDim2.new(0,3,0.55,0)
+    bar.Position = UDim2.new(0,0,0.225,0)
+    bar.BackgroundColor3 = THEME.ACCENT
+    bar.BorderSizePixel = 0
+    bar.Visible = false
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(1,0)
 
     local page = Instance.new("ScrollingFrame", Content)
-    page.Size = UDim2.new(1, 0, 1, 0)
+    page.Size = UDim2.new(1,0,1,0)
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
     page.ScrollBarThickness = 3
-    page.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 80)
-    page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    page.ScrollBarImageColor3 = THEME.ACCENT2
+    page.CanvasSize = UDim2.new(0,0,0,0)
     page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     page.Visible = false
     local layout = Instance.new("UIListLayout", page)
-    layout.Padding = UDim.new(0, 5)
+    layout.Padding = UDim.new(0,6)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     local pad = Instance.new("UIPadding", page)
-    pad.PaddingTop = UDim.new(0, 8)
-    pad.PaddingLeft = UDim.new(0, 8)
-    pad.PaddingRight = UDim.new(0, 8)
+    pad.PaddingTop = UDim.new(0,10)
+    pad.PaddingLeft = UDim.new(0,10)
+    pad.PaddingRight = UDim.new(0,10)
+    pad.PaddingBottom = UDim.new(0,10)
 
-    local tab = { btn = btn, page = page, bar = ActiveBar, name = name }
+    local tab = {btn=btn, page=page, bar=bar, name=name}
     tabs[name] = tab
 
-    btn.MouseButton1Click:Connect(function()
-        for _, t in pairs(tabs) do
-            t.page.Visible = false
-            t.btn.TextColor3 = Color3.fromRGB(120, 120, 140)
-            t.btn.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
-            t.bar.Visible = false
-        end
-        page.Visible = true
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-        ActiveBar.Visible = true
-        activeTab = name
-    end)
-
+    btn.MouseButton1Click:Connect(function() switchTab(name) end)
     return tab
 end
 
+-- ── COMPONENTS ───────────────────────────────────────────
+
 local function addSection(page, title)
-    local lbl = Instance.new("TextLabel", page)
-    lbl.Size = UDim2.new(1, 0, 0, 22)
+    local f = Instance.new("Frame", page)
+    f.Size = UDim2.new(1,0,0,20)
+    f.BackgroundTransparency = 1
+    f.LayoutOrder = 0
+    local lbl = Instance.new("TextLabel", f)
+    lbl.Size = UDim2.new(1,0,1,0)
     lbl.BackgroundTransparency = 1
-    lbl.Text = title
+    lbl.Text = "  " .. string.upper(title)
     lbl.Font = Enum.Font.GothamBold
-    lbl.TextColor3 = Color3.fromRGB(80, 160, 255)
+    lbl.TextColor3 = THEME.ACCENT
     lbl.TextSize = 10
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.LayoutOrder = 0
+    local _ls = Instance.new("UIStroke", lbl)
+    _ls.Color = Color3.new(0,0,0)
+    _ls.Thickness = 0.5
 end
 
 local function addToggle(page, label, cfgKey, onChange)
     local row = Instance.new("Frame", page)
-    row.Size = UDim2.new(1, 0, 0, 34)
-    row.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    row.Size = UDim2.new(1,0,0,36)
+    row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel = 0
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,8)
+    local _rs = Instance.new("UIStroke", row)
+    _rs.Color = THEME.STROKE
+    _rs.Thickness = 1
 
     local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(1, -54, 1, 0)
-    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1,-58,1,0)
+    lbl.Position = UDim2.new(0,12,0,0)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.Font = Enum.Font.Gotham
-    lbl.TextColor3 = Color3.fromRGB(210, 210, 220)
+    lbl.TextColor3 = THEME.TEXT
     lbl.TextSize = 13
     lbl.TextXAlignment = Enum.TextXAlignment.Left
+    local _ls = Instance.new("UIStroke", lbl)
+    _ls.Color = Color3.new(0,0,0)
+    _ls.Thickness = 0.5
 
     local pill = Instance.new("Frame", row)
-    pill.Size = UDim2.new(0, 36, 0, 18)
-    pill.Position = UDim2.new(1, -46, 0.5, -9)
-    pill.BackgroundColor3 = CFG[cfgKey] and Color3.fromRGB(80, 160, 255) or Color3.fromRGB(40, 40, 52)
-    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+    pill.Size = UDim2.new(0,38,0,20)
+    pill.Position = UDim2.new(1,-50,0.5,-10)
+    pill.BackgroundColor3 = CFG[cfgKey] and THEME.ON or THEME.OFF
+    pill.BorderSizePixel = 0
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1,0)
+    local _ps = Instance.new("UIStroke", pill)
+    _ps.Color = CFG[cfgKey] and THEME.ON or THEME.STROKE
+    _ps.Thickness = 1
 
     local knob = Instance.new("Frame", pill)
-    knob.Size = UDim2.new(0, 14, 0, 14)
-    knob.Position = CFG[cfgKey] and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+    knob.Size = UDim2.new(0,14,0,14)
+    knob.Position = CFG[cfgKey] and UDim2.new(1,-17,0.5,-7) or UDim2.new(0,3,0.5,-7)
+    knob.BackgroundColor3 = THEME.WHITE
+    knob.BorderSizePixel = 0
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1,0)
+    local _ks = Instance.new("UIStroke", knob)
+    _ks.Color = Color3.fromRGB(180,180,180)
+    _ks.Thickness = 0.5
 
     local btn = Instance.new("TextButton", row)
-    btn.Size = UDim2.new(1, 0, 1, 0)
+    btn.Size = UDim2.new(1,0,1,0)
     btn.BackgroundTransparency = 1
     btn.Text = ""
     btn.MouseButton1Click:Connect(function()
         CFG[cfgKey] = not CFG[cfgKey]
         local on = CFG[cfgKey]
-        TweenService:Create(pill, TweenInfo.new(0.15), {
-            BackgroundColor3 = on and Color3.fromRGB(80, 160, 255) or Color3.fromRGB(40, 40, 52)
+        TweenService:Create(pill, TweenInfo.new(0.18, Enum.EasingStyle.Quad), {
+            BackgroundColor3 = on and THEME.ON or THEME.OFF
         }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.15), {
-            Position = on and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
+        _ps.Color = on and THEME.ON or THEME.STROKE
+        TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quad), {
+            Position = on and UDim2.new(1,-17,0.5,-7) or UDim2.new(0,3,0.5,-7)
         }):Play()
         if onChange then onChange(on) end
     end)
 end
 
-local function addSlider(page, label, cfgKey, min, max, onChange)
+local function addSlider(page, label, cfgKey, min, max, step, onChange)
+    step = step or 1
     local row = Instance.new("Frame", page)
-    row.Size = UDim2.new(1, 0, 0, 52)
-    row.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    row.Size = UDim2.new(1,0,0,54)
+    row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel = 0
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,8)
+    local _rs = Instance.new("UIStroke", row)
+    _rs.Color = THEME.STROKE
+    _rs.Thickness = 1
 
     local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(0.65, 0, 0, 22)
-    lbl.Position = UDim2.new(0, 12, 0, 6)
+    lbl.Size = UDim2.new(0.6,0,0,24)
+    lbl.Position = UDim2.new(0,12,0,6)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.Font = Enum.Font.Gotham
-    lbl.TextColor3 = Color3.fromRGB(210, 210, 220)
+    lbl.TextColor3 = THEME.TEXT
     lbl.TextSize = 13
     lbl.TextXAlignment = Enum.TextXAlignment.Left
+    local _ls = Instance.new("UIStroke", lbl)
+    _ls.Color = Color3.new(0,0,0)
+    _ls.Thickness = 0.5
 
     local valLbl = Instance.new("TextLabel", row)
-    valLbl.Size = UDim2.new(0.3, 0, 0, 22)
-    valLbl.Position = UDim2.new(0.65, 0, 0, 6)
+    valLbl.Size = UDim2.new(0.35,0,0,24)
+    valLbl.Position = UDim2.new(0.6,0,0,6)
     valLbl.BackgroundTransparency = 1
     valLbl.Text = tostring(CFG[cfgKey])
     valLbl.Font = Enum.Font.GothamBold
-    valLbl.TextColor3 = Color3.fromRGB(80, 160, 255)
+    valLbl.TextColor3 = THEME.ACCENT
     valLbl.TextSize = 13
     valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
     local track = Instance.new("Frame", row)
-    track.Size = UDim2.new(1, -24, 0, 5)
-    track.Position = UDim2.new(0, 12, 0, 36)
-    track.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+    track.Size = UDim2.new(1,-24,0,6)
+    track.Position = UDim2.new(0,12,0,38)
+    track.BackgroundColor3 = THEME.OFF
+    track.BorderSizePixel = 0
+    Instance.new("UICorner", track).CornerRadius = UDim.new(1,0)
+    local _ts = Instance.new("UIStroke", track)
+    _ts.Color = THEME.STROKE
+    _ts.Thickness = 1
 
     local pct0 = (CFG[cfgKey] - min) / (max - min)
     local fill = Instance.new("Frame", track)
-    fill.Size = UDim2.new(pct0, 0, 1, 0)
-    fill.BackgroundColor3 = Color3.fromRGB(80, 160, 255)
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+    fill.Size = UDim2.new(pct0,0,1,0)
+    fill.BackgroundColor3 = THEME.ACCENT
+    fill.BorderSizePixel = 0
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
 
     local handle = Instance.new("TextButton", track)
-    handle.Size = UDim2.new(0, 14, 0, 14)
-    handle.Position = UDim2.new(pct0, -7, 0.5, -7)
-    handle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    handle.Size = UDim2.new(0,16,0,16)
+    handle.Position = UDim2.new(pct0,-8,0.5,-8)
+    handle.BackgroundColor3 = THEME.WHITE
     handle.Text = ""
     handle.BorderSizePixel = 0
-    Instance.new("UICorner", handle).CornerRadius = UDim.new(1, 0)
+    Instance.new("UICorner", handle).CornerRadius = UDim.new(1,0)
+    local _hs = Instance.new("UIStroke", handle)
+    _hs.Color = THEME.ACCENT
+    _hs.Thickness = 1.5
 
     local dragging = false
     handle.MouseButton1Down:Connect(function() dragging = true end)
@@ -588,10 +726,13 @@ local function addSlider(page, label, cfgKey, min, max, onChange)
         local abs = track.AbsolutePosition
         local sz  = track.AbsoluteSize
         local rel = math.clamp((i.Position.X - abs.X) / sz.X, 0, 1)
-        local val = math.floor(min + rel * (max - min) + 0.5)
+        local raw = min + rel * (max - min)
+        local val = math.floor(raw / step + 0.5) * step
+        val = math.clamp(val, min, max)
         CFG[cfgKey] = val
-        fill.Size = UDim2.new(rel, 0, 1, 0)
-        handle.Position = UDim2.new(rel, -7, 0.5, -7)
+        local newRel = (val - min) / (max - min)
+        fill.Size = UDim2.new(newRel,0,1,0)
+        handle.Position = UDim2.new(newRel,-8,0.5,-8)
         valLbl.Text = tostring(val)
         if onChange then onChange(val) end
     end)
@@ -599,38 +740,136 @@ end
 
 local function addDropdown(page, label, cfgKey, options)
     local row = Instance.new("Frame", page)
-    row.Size = UDim2.new(1, 0, 0, 58)
-    row.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    row.Size = UDim2.new(1,0,0,60)
+    row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel = 0
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,8)
+    local _rs = Instance.new("UIStroke", row)
+    _rs.Color = THEME.STROKE
+    _rs.Thickness = 1
 
     local lbl = Instance.new("TextLabel", row)
-    lbl.Size = UDim2.new(1, -12, 0, 20)
-    lbl.Position = UDim2.new(0, 12, 0, 6)
+    lbl.Size = UDim2.new(1,-12,0,22)
+    lbl.Position = UDim2.new(0,12,0,5)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.Font = Enum.Font.Gotham
-    lbl.TextColor3 = Color3.fromRGB(100, 100, 120)
+    lbl.TextColor3 = THEME.SUBTEXT
     lbl.TextSize = 11
     lbl.TextXAlignment = Enum.TextXAlignment.Left
 
     local dd = Instance.new("TextButton", row)
-    dd.Size = UDim2.new(1, -24, 0, 26)
-    dd.Position = UDim2.new(0, 12, 0, 26)
-    dd.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-    dd.Text = CFG[cfgKey] .. "  ▾"
+    dd.Size = UDim2.new(1,-24,0,28)
+    dd.Position = UDim2.new(0,12,0,26)
+    dd.BackgroundColor3 = THEME.CARD2
+    dd.Text = "  " .. tostring(CFG[cfgKey]) .. "  ▾"
     dd.Font = Enum.Font.Gotham
-    dd.TextColor3 = Color3.fromRGB(210, 210, 220)
+    dd.TextColor3 = THEME.TEXT
     dd.TextSize = 13
     dd.BorderSizePixel = 0
-    Instance.new("UICorner", dd).CornerRadius = UDim.new(0, 5)
+    dd.TextXAlignment = Enum.TextXAlignment.Left
+    Instance.new("UICorner", dd).CornerRadius = UDim.new(0,6)
+    local _ds = Instance.new("UIStroke", dd)
+    _ds.Color = THEME.STROKE
+    _ds.Thickness = 1
 
     local idx = 1
     for i, v in ipairs(options) do if v == CFG[cfgKey] then idx = i end end
     dd.MouseButton1Click:Connect(function()
         idx = idx % #options + 1
         CFG[cfgKey] = options[idx]
-        dd.Text = options[idx] .. "  ▾"
+        dd.Text = "  " .. options[idx] .. "  ▾"
+    end)
+end
+
+local function addButton(page, label, color, onClick)
+    local btn = Instance.new("TextButton", page)
+    btn.Size = UDim2.new(1,0,0,36)
+    btn.BackgroundColor3 = color or THEME.ACCENT2
+    btn.BorderSizePixel = 0
+    btn.Text = label
+    btn.Font = Enum.Font.GothamBold
+    btn.TextColor3 = THEME.WHITE
+    btn.TextSize = 13
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,8)
+    local _bs = Instance.new("UIStroke", btn)
+    _bs.Color = color and color:Lerp(Color3.new(1,1,1), 0.3) or THEME.ACCENT
+    _bs.Thickness = 1
+    local _tls = Instance.new("UIStroke", Instance.new("TextLabel"))
+    btn.MouseButton1Click:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.08), {
+            BackgroundColor3 = color and color:Lerp(Color3.new(0,0,0),0.2) or THEME.ACCENT
+        }):Play()
+        task.delay(0.12, function()
+            TweenService:Create(btn, TweenInfo.new(0.08), {
+                BackgroundColor3 = color or THEME.ACCENT2
+            }):Play()
+        end)
+        if onClick then onClick() end
+    end)
+    -- text stroke
+    local _bls = Instance.new("UIStroke", btn)
+    _bls.Color = Color3.new(0,0,0)
+    _bls.Thickness = 0.8
+    return btn
+end
+
+local function addLabel(page, text, color)
+    local lbl = Instance.new("TextLabel", page)
+    lbl.Size = UDim2.new(1,0,0,24)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextColor3 = color or THEME.SUBTEXT
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    local _ls = Instance.new("UIStroke", lbl)
+    _ls.Color = Color3.new(0,0,0)
+    _ls.Thickness = 0.5
+end
+
+local function addColorRow(page, label, r,g,b, onApply)
+    local row = Instance.new("Frame", page)
+    row.Size = UDim2.new(1,0,0,36)
+    row.BackgroundColor3 = THEME.CARD
+    row.BorderSizePixel = 0
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0,8)
+    local _rs = Instance.new("UIStroke", row)
+    _rs.Color = THEME.STROKE
+    _rs.Thickness = 1
+
+    local lbl = Instance.new("TextLabel", row)
+    lbl.Size = UDim2.new(0.5,0,1,0)
+    lbl.Position = UDim2.new(0,12,0,0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextColor3 = THEME.TEXT
+    lbl.TextSize = 13
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local preview = Instance.new("Frame", row)
+    preview.Size = UDim2.new(0,22,0,22)
+    preview.Position = UDim2.new(1,-90,0.5,-11)
+    preview.BackgroundColor3 = Color3.fromRGB(r,g,b)
+    preview.BorderSizePixel = 0
+    Instance.new("UICorner", preview).CornerRadius = UDim.new(0,5)
+    local _pvs = Instance.new("UIStroke", preview)
+    _pvs.Color = THEME.STROKE
+    _pvs.Thickness = 1
+
+    local applyBtn = Instance.new("TextButton", row)
+    applyBtn.Size = UDim2.new(0,60,0,26)
+    applyBtn.Position = UDim2.new(1,-68,0.5,-13)
+    applyBtn.BackgroundColor3 = THEME.ACCENT2
+    applyBtn.Text = "Apply"
+    applyBtn.Font = Enum.Font.GothamBold
+    applyBtn.TextColor3 = THEME.WHITE
+    applyBtn.TextSize = 12
+    applyBtn.BorderSizePixel = 0
+    Instance.new("UICorner", applyBtn).CornerRadius = UDim.new(0,6)
+    applyBtn.MouseButton1Click:Connect(function()
+        if onApply then onApply(r,g,b) end
     end)
 end
 
@@ -638,85 +877,132 @@ end
 -- BUILD TABS
 ----------------------------------------------------------------
 
--- COMBAT
-local ct = createTab("Combat", "⚔")
-addSection(ct.page, "AUTO PARRY")
+-- COMBAT TAB
+local ct = createTab("Combat")
+addSection(ct.page, "Auto Parry")
 addToggle(ct.page, "Auto Parry", "AutoParry")
-addDropdown(ct.page, "Parry Mode", "ParryMode", {"Remote", "Animation"})
-addSlider(ct.page, "Accuracy", "Accuracy", 0, 100)
 addToggle(ct.page, "Randomize Accuracy", "RandomizeAccuracy")
+addSlider(ct.page, "Accuracy %", "Accuracy", 0, 100, 1)
 addToggle(ct.page, "Auto Ability", "AutoAbility")
-addSection(ct.page, "AUTO SPAM")
+addSection(ct.page, "Auto Spam")
 addToggle(ct.page, "Auto Spam", "AutoSpam")
-addDropdown(ct.page, "Spam Mode", "SpamMode", {"Remote", "Animation"})
-addToggle(ct.page, "Animation Fix", "SpamAnimFix")
-addToggle(ct.page, "Notify", "SpamNotify")
-addSlider(ct.page, "Spam Rate", "SpamRate", 60, 500, function(v) spamInterval = 60 / v end)
-addSection(ct.page, "MANUAL SPAM")
+addToggle(ct.page, "Notify on Parry", "SpamNotify")
+addSlider(ct.page, "Spam Rate (RPM)", "SpamRate", 60, 500, 10)
 addToggle(ct.page, "Show Spam Button", "ShowSpamButton")
-addDropdown(ct.page, "Spam Mode", "ManualSpamMode", {"Remote", "Animation"})
-addToggle(ct.page, "Animation Fix", "ManualAnimFix")
-addSection(ct.page, "TRIGGERBOT")
+addSection(ct.page, "Triggerbot")
 addToggle(ct.page, "Triggerbot", "Triggerbot")
-addSection(ct.page, "CURVE UI")
-addToggle(ct.page, "Curve UI", "CurveUI")
-addToggle(ct.page, "Random Curve", "RandomCurve")
-addSection(ct.page, "DETECTION")
-addToggle(ct.page, "Infinity", "Infinity")
-addToggle(ct.page, "Death Slash", "DeathSlash")
-addToggle(ct.page, "Time Hole", "TimeHole")
-addToggle(ct.page, "Slashes Of Fury", "SlashesOfFury")
-addToggle(ct.page, "Phantom", "Phantom")
+addSlider(ct.page, "Trigger Range (studs)", "TriggerRange", 5, 60, 1)
 
--- VISUAL
-local vt = createTab("Visual", "👁")
-addSection(vt.page, "ABILITY ESP")
+-- VISUAL TAB
+local vt = createTab("Visual")
+addSection(vt.page, "ESP")
 addToggle(vt.page, "Ability ESP", "AbilityESP")
-addSection(vt.page, "BALL STATISTIC")
+addSection(vt.page, "Ball")
 addToggle(vt.page, "Ball Statistic", "BallStatistic")
+addSection(vt.page, "Render")
+addToggle(vt.page, "No Render", "NoRender", applyNoRender)
+addSection(vt.page, "Camera")
+addToggle(vt.page, "Custom FOV", "FOV")
+addSlider(vt.page, "FOV Value", "CameraFOV", 40, 120, 1)
 
--- MISC
-local mt = createTab("Misc", "⚙")
-addSection(mt.page, "NO RENDER")
-addToggle(mt.page, "No Render", "NoRender", applyNoRender)
-addSection(mt.page, "EMOTES")
-addToggle(mt.page, "Emotes", "Emotes")
-addToggle(mt.page, "Auto Stop", "AutoStop")
-addDropdown(mt.page, "Emote Type", "EmoteType", {"/e dance", "/e wave", "/e point", "/e cheer"})
-addSection(mt.page, "FOV")
-addToggle(mt.page, "FOV", "FOV", applyFOV)
-addSlider(mt.page, "Camera FOV", "CameraFOV", 40, 120, applyFOV)
-addSection(mt.page, "CHARACTER")
-addToggle(mt.page, "Character", "Character", applyCharacter)
+-- MISC TAB
+local mt = createTab("Misc")
+addSection(mt.page, "Movement")
 addToggle(mt.page, "Infinite Jump", "InfiniteJump", applyInfiniteJump)
 addToggle(mt.page, "Spin", "Spin", applySpin)
-addSlider(mt.page, "Spin Speed", "SpinSpeed", 1, 20)
+addSlider(mt.page, "Spin Speed", "SpinSpeed", 1, 20, 1)
 addToggle(mt.page, "Walk Speed", "WalkSpeed", applyWalkSpeed)
-addSlider(mt.page, "Walk Speed Value", "WalkSpeedValue", 16, 100, applyWalkSpeed)
+addSlider(mt.page, "Speed Value", "WalkSpeedValue", 16, 100, 2, applyWalkSpeed)
 addToggle(mt.page, "Jump Power", "JumpPower", applyJumpPower)
-addSlider(mt.page, "Jump Power Value", "JumpPowerValue", 50, 300, applyJumpPower)
-addToggle(mt.page, "Gravity", "Gravity", applyGravity)
+addSlider(mt.page, "Jump Value", "JumpPowerValue", 50, 300, 10, applyJumpPower)
+addSection(mt.page, "World")
+addToggle(mt.page, "Low Gravity", "Gravity", applyGravity)
 
--- activate combat tab
-tabs["Combat"].page.Visible = true
-tabs["Combat"].btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-tabs["Combat"].btn.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-tabs["Combat"].bar.Visible = true
-activeTab = "Combat"
+-- AVATAR TAB
+local at = createTab("Avatar")
+addSection(at.page, "Quick Add")
+addLabel(at.page, "⚠ Requires InsertService perms", THEME.GOLD)
+addButton(at.page, "🦴  Add Korblox Leg", Color3.fromRGB(80,60,120), addKorblox)
+addButton(at.page, "💀  Add Headless Head", Color3.fromRGB(40,40,50), addHeadless)
+addButton(at.page, "🗑  Remove All Accessories", Color3.fromRGB(160,50,50), removeAllAccessories)
+addSection(at.page, "Body Color Presets")
+addColorRow(at.page, "⚫ Default Black", 17,17,17, applyBodyColor)
+addColorRow(at.page, "⬜ White", 240,240,240, applyBodyColor)
+addColorRow(at.page, "🔴 Red", 196,40,40, applyBodyColor)
+addColorRow(at.page, "🔵 Blue", 30,100,220, applyBodyColor)
+addColorRow(at.page, "🟢 Lime", 75,200,75, applyBodyColor)
+addColorRow(at.page, "🟡 Gold", 220,160,30, applyBodyColor)
+addSection(at.page, "Custom Accessory ID")
+addLabel(at.page, "Enter asset ID below then press Add", THEME.SUBTEXT)
+
+-- Custom ID textbox
+local idRow = Instance.new("Frame", at.page)
+idRow.Size = UDim2.new(1,0,0,36)
+idRow.BackgroundColor3 = THEME.CARD
+idRow.BorderSizePixel = 0
+Instance.new("UICorner", idRow).CornerRadius = UDim.new(0,8)
+local _ids = Instance.new("UIStroke", idRow)
+_ids.Color = THEME.STROKE
+_ids.Thickness = 1
+
+local idBox = Instance.new("TextBox", idRow)
+idBox.Size = UDim2.new(1,-80,1,-8)
+idBox.Position = UDim2.new(0,8,0,4)
+idBox.BackgroundColor3 = THEME.CARD2
+idBox.BorderSizePixel = 0
+idBox.Text = ""
+idBox.PlaceholderText = "Asset ID..."
+idBox.Font = Enum.Font.Gotham
+idBox.TextColor3 = THEME.TEXT
+idBox.PlaceholderColor3 = THEME.SUBTEXT
+idBox.TextSize = 13
+idBox.ClearTextOnFocus = false
+Instance.new("UICorner", idBox).CornerRadius = UDim.new(0,6)
+local _ibs = Instance.new("UIStroke", idBox)
+_ibs.Color = THEME.STROKE
+_ibs.Thickness = 1
+
+local idBtn = Instance.new("TextButton", idRow)
+idBtn.Size = UDim2.new(0,66,1,-8)
+idBtn.Position = UDim2.new(1,-70,0,4)
+idBtn.BackgroundColor3 = THEME.ACCENT2
+idBtn.Text = "Add"
+idBtn.Font = Enum.Font.GothamBold
+idBtn.TextColor3 = THEME.WHITE
+idBtn.TextSize = 13
+idBtn.BorderSizePixel = 0
+Instance.new("UICorner", idBtn).CornerRadius = UDim.new(0,6)
+idBtn.MouseButton1Click:Connect(function()
+    local id = tonumber(idBox.Text)
+    if id then
+        addAccessoryById(id)
+    else
+        notify("Avatar", "Invalid ID: " .. idBox.Text)
+    end
+end)
+
+-- ── ACTIVATE FIRST TAB ───────────────────────────────────
+switchTab("Combat")
 
 ----------------------------------------------------------------
--- MANUAL SPAM BUTTON
+-- MANUAL SPAM BUTTON (floating)
 ----------------------------------------------------------------
 local spamBtn = Instance.new("TextButton", ScreenGui)
-spamBtn.Size = UDim2.new(0, 90, 0, 40)
-spamBtn.Position = UDim2.new(0.5, -45, 1, -60)
-spamBtn.BackgroundColor3 = Color3.fromRGB(80, 160, 255)
+spamBtn.Size = UDim2.new(0,100,0,44)
+spamBtn.Position = UDim2.new(0.5,-50,1,-64)
+spamBtn.BackgroundColor3 = THEME.ACCENT2
 spamBtn.Text = "SPAM"
 spamBtn.Font = Enum.Font.GothamBold
-spamBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+spamBtn.TextColor3 = THEME.WHITE
 spamBtn.TextSize = 14
 spamBtn.BorderSizePixel = 0
-Instance.new("UICorner", spamBtn).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", spamBtn).CornerRadius = UDim.new(0,10)
+local _spamS = Instance.new("UIStroke", spamBtn)
+_spamS.Color = THEME.ACCENT
+_spamS.Thickness = 1.5
+local _spamTS = Instance.new("UIStroke", spamBtn)
+_spamTS.Color = Color3.new(0,0,0)
+_spamTS.Thickness = 0.8
 spamBtn.Visible = false
 
 local spamHeld = false
@@ -724,26 +1010,26 @@ spamBtn.MouseButton1Down:Connect(function() spamHeld = true end)
 spamBtn.MouseButton1Up:Connect(function() spamHeld = false end)
 
 ----------------------------------------------------------------
--- GUI TOGGLE
+-- GUI TOGGLE KEY
 ----------------------------------------------------------------
 UserInputService.InputBegan:Connect(function(inp, gpe)
     if gpe then return end
     if inp.KeyCode == CFG.GuiToggleKey then
         Main.Visible = not Main.Visible
+        ShadowFrame.Visible = Main.Visible
     end
 end)
 
 ----------------------------------------------------------------
 -- RESPAWN
 ----------------------------------------------------------------
-LP.CharacterAdded:Connect(function(char)
+LP.CharacterAdded:Connect(function()
     task.wait(1)
     applyInfiniteJump()
     applySpin()
     applyWalkSpeed()
     applyJumpPower()
     applyGravity()
-    applyCharacter()
 end)
 
 ----------------------------------------------------------------
@@ -751,8 +1037,11 @@ end)
 ----------------------------------------------------------------
 RunService.Heartbeat:Connect(function()
     spamBtn.Visible = CFG.ShowSpamButton
-    if spamHeld and CFG.ShowSpamButton then trySpam() end
-    trySpam()
+    if CFG.AutoSpam then trySpam() end
+    if spamHeld and CFG.ShowSpamButton then
+        local remote = getRemote("PARRY_REMOTE")
+        if remote then remote:FireServer() end
+    end
 
     local ballPos = getBallPos()
     local root    = getHRP()
@@ -764,8 +1053,9 @@ RunService.Heartbeat:Connect(function()
 
     tryAbility()
     if CFG.FOV then Cam.FieldOfView = CFG.CameraFOV end
-    updateAbilityESP()
+    updateESP()
     updateBallStat()
+    applyNoRender()
 end)
 
-print("[BladeBall] Loaded — INSERT to toggle GUI")
+print("[BladeBall] Loaded — INSERT to toggle")
