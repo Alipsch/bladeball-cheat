@@ -182,24 +182,20 @@ end
 -- COMBAT LOGIC
 ----------------------------------------------------------------
 local lastParry = 0
-local PARRY_CD  = 0.25
+local PARRY_CD  = 0.05  -- tightened: event-driven, CD is just spam-guard
 
-local function tryParry(dist)
-    if not CFG.AutoParry then return end
-    if tick() - lastParry < PARRY_CD then return end
+-- Raw fire: used by both event hook and triggerbot
+local function fireParry()
+    local now = tick()
+    if now - lastParry < PARRY_CD then return end
     if CFG.RandomizeAccuracy and not chance(CFG.Accuracy) then return end
     local remote = getRemote("PARRY_REMOTE")
     if not remote then return end
-    lastParry = tick()
+    lastParry = now
     remote:FireServer()
     if CFG.SpamNotify then
-        notify("AutoParry", ("Parried %.1f studs"):format(dist or 0))
+        notify("AutoParry", "Parried!")
     end
-end
-
-local function triggerbot(dist)
-    if not CFG.Triggerbot then return end
-    if dist and dist <= CFG.TriggerRange then tryParry(dist) end
 end
 
 local lastAbility = 0
@@ -224,6 +220,43 @@ local function trySpam()
     lastSpam = now
     remote:FireServer()
 end
+
+----------------------------------------------------------------
+-- COMBAT HOOKS (event-driven — confirmed from hook scan 2026-12-07)
+-- ParryAttemptAll: server broadcasts to ALL clients when any player parries
+-- We hook this and immediately fire ParryAttempt:FireServer() back
+----------------------------------------------------------------
+local combatHooksSetup = false
+local function setupCombatHooks()
+    if combatHooksSetup then return end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    if not remotes then
+        -- Retry until Remotes folder exists
+        task.delay(1, setupCombatHooks)
+        return
+    end
+
+    local parryAll    = remotes:FindFirstChild("ParryAttemptAll")
+    local parryRemote = remotes:FindFirstChild("ParryAttempt")
+
+    if not parryAll or not parryRemote then
+        -- Remotes not ready yet, retry
+        task.delay(0.5, setupCombatHooks)
+        return
+    end
+
+    combatHooksSetup = true
+
+    -- AutoParry: fires every time any player parries (server broadcasts)
+    -- This is the correct timing signal — not a heartbeat timer
+    parryAll.OnClientEvent:Connect(function()
+        if not CFG.AutoParry then return end
+        fireParry()
+    end)
+
+    notify("Debug", "Combat hooks live: ParryAttemptAll hooked")
+end
+task.defer(setupCombatHooks)
 
 ----------------------------------------------------------------
 -- VISUAL LOGIC
@@ -666,8 +699,9 @@ local function switchTab(name)
     for n, t in pairs(tabs) do
         local on = (n == name)
         t.page.Visible = on
+        if on then t.page.CanvasPosition = Vector2.new(0,0) end
         t.btn.Font = on and Enum.Font.GothamBold or Enum.Font.Gotham
-    t.btn.TextColor3 = on and THEME.TEXT or THEME.SUBTEXT
+        t.btn.TextColor3 = on and THEME.TEXT or THEME.SUBTEXT
         t.btn.BackgroundColor3 = on and THEME.CARD or Color3.fromRGB(0,0,0)
         t.btn.BackgroundTransparency = on and 0 or 1
         t.bar.Visible = on
@@ -714,6 +748,7 @@ local function createTab(name)
     page.ScrollBarImageColor3 = Color3.fromRGB(60,60,60)
     page.CanvasSize = UDim2.new(0,0,0,0)
     page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.CanvasPosition = Vector2.new(0,0)
     page.Visible = false
     local layout = Instance.new("UIListLayout", page)
     layout.Padding = UDim.new(0,6)
@@ -1196,46 +1231,32 @@ end)
 ----------------------------------------------------------------
 RunService.Heartbeat:Connect(function()
     spamBtn.Visible = CFG.ShowSpamButton
+
+    -- AutoSpam: rate-limited heartbeat fire (independent of parry timing)
     if CFG.AutoSpam then trySpam() end
+
+    -- Manual spam button hold
     if spamHeld and CFG.ShowSpamButton then
         local remote = getRemote("PARRY_REMOTE")
         if remote then remote:FireServer() end
     end
 
-    -- AutoParry: fires unconditionally on CD (ball detection only for triggerbot)
-    if CFG.AutoParry then
-        local now = tick()
-        if now - lastParry >= PARRY_CD then
-            if not CFG.RandomizeAccuracy or chance(CFG.Accuracy) then
-                local remote = getRemote("PARRY_REMOTE")
-                if remote then
-                    lastParry = now
-                    remote:FireServer()
-                end
-            end
-        end
-    end
-
-    -- Triggerbot: only fires when ball is close
+    -- Triggerbot: fires when ball is within range (uses fireParry with CD guard)
     if CFG.Triggerbot then
         local ballPos = getBallPos()
         local root = getHRP()
         if ballPos and root then
             local dist = (root.Position - ballPos).Magnitude
             if dist <= CFG.TriggerRange then
-                local now = tick()
-                if now - lastParry >= PARRY_CD then
-                    local remote = getRemote("PARRY_REMOTE")
-                    if remote then
-                        lastParry = now
-                        remote:FireServer()
-                    end
-                end
+                fireParry()  -- CFG.AutoParry not required for triggerbot
             end
         end
     end
 
+    -- AutoAbility
     tryAbility()
+
+    -- Visual/misc
     if CFG.FOV then Cam.FieldOfView = CFG.CameraFOV end
     updateESP()
     updateBallStat()
@@ -1243,3 +1264,17 @@ RunService.Heartbeat:Connect(function()
 end)
 
 print("[BladeBall] Loaded — INSERT to toggle")
+print("[BladeBall] AutoParry: event-driven via ParryAttemptAll hook")
+
+-- Debug: confirm parry remote + hook setup on load
+task.delay(3, function()
+    local r = getRemote("PARRY_REMOTE")
+    if r then
+        notify("Debug", "Parry: " .. r.Name .. " ✓")
+    else
+        notify("Debug", "Parry remote NOT FOUND — in RS.Remotes?")
+    end
+    if not combatHooksSetup then
+        notify("Debug", "⚠ Combat hooks NOT setup — RS.Remotes missing?")
+    end
+end)
