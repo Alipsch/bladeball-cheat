@@ -142,10 +142,11 @@ local function addHeadless()
         Vector3.new(1,1,1),"HatAttachment")
     local char = getChar() if not char then return end
     local head = char:FindFirstChild("Head")
-    if head then
+    if head and head:IsA("BasePart") then
         head.Transparency = 1
         for _, d in ipairs(head:GetDescendants()) do
-            if d:IsA("Decal") or d:IsA("SpecialMesh") then d.Transparency=1 end
+            if d:IsA("Decal") then d.Transparency = 1 end
+            -- SpecialMesh has no Transparency property, skip it
         end
     end
 end
