@@ -300,35 +300,73 @@ local AvatarAssets = {
     },
 }
 
-local function addAccessoryById(assetId)
-    -- inserts accessory into character using InsertService approach via humanoid description
+-- HumanoidDescription approach: works in Wave without InsertService perms
+local function applyHumanoidDescriptionAsset(assetId, assetTypeId)
     local char = getChar()
-    if not char then notify("Avatar", "No character found!") return end
+    if not char then notify("Avatar", "No character!") return end
+    local hum = getHum()
+    if not hum then notify("Avatar", "No humanoid!") return end
+    pcall(function()
+        local Players = game:GetService("Players")
+        local desc = hum:GetAppliedDescription()
+        if assetTypeId == 18 then
+            -- Waist (Korblox leg slot uses LeftLeg override via WaistAccessory)
+            desc.WaistAccessory = tostring(assetId)
+        elseif assetTypeId == 8 then
+            -- Hat
+            local current = desc.HatAccessory
+            if current and current ~= "" then
+                desc.HatAccessory = current .. "," .. tostring(assetId)
+            else
+                desc.HatAccessory = tostring(assetId)
+            end
+        elseif assetTypeId == 2 then
+            -- Hair
+            desc.HairAccessory = tostring(assetId)
+        elseif assetTypeId == 19 then
+            -- Neck
+            desc.NeckAccessory = tostring(assetId)
+        else
+            -- fallback: HatAccessory
+            local current = desc.HatAccessory
+            if current and current ~= "" then
+                desc.HatAccessory = current .. "," .. tostring(assetId)
+            else
+                desc.HatAccessory = tostring(assetId)
+            end
+        end
+        hum:ApplyDescription(desc)
+        notify("Avatar", "Applied asset " .. tostring(assetId))
+    end)
+end
+
+local function addAccessoryById(assetId)
+    -- Generic: appends to HatAccessory list via HumanoidDescription
+    local char = getChar()
+    if not char then notify("Avatar", "No character!") return end
     local hum = getHum()
     if not hum then return end
     pcall(function()
-        local InsertService = game:GetService("InsertService")
-        local model = InsertService:LoadAsset(assetId)
-        if model then
-            local acc = model:FindFirstChildOfClass("Accessory")
-            if acc then
-                acc.Parent = char
-                hum:AddAccessory(acc)
-                notify("Avatar", "Added accessory " .. tostring(assetId))
-            else
-                model:Destroy()
-                notify("Avatar", "No accessory found in asset")
-            end
+        local desc = hum:GetAppliedDescription()
+        local current = desc.HatAccessory or ""
+        if current ~= "" then
+            desc.HatAccessory = current .. "," .. tostring(assetId)
+        else
+            desc.HatAccessory = tostring(assetId)
         end
+        hum:ApplyDescription(desc)
+        notify("Avatar", "Added accessory " .. tostring(assetId))
     end)
 end
 
 local function addKorblox()
-    addAccessoryById(AvatarAssets.Korblox.id)
+    -- Korblox Deathspeaker Leg — asset 48474313, WaistAccessory slot
+    applyHumanoidDescriptionAsset(48474313, 18)
 end
 
 local function addHeadless()
-    addAccessoryById(AvatarAssets.Headless.id)
+    -- Headless Head — asset 134082579, HatAccessory slot
+    applyHumanoidDescriptionAsset(134082579, 8)
 end
 
 local function removeAllAccessories()
@@ -359,26 +397,26 @@ end
 -- Full UIStroke on everything, rounded corners everywhere
 ----------------------------------------------------------------
 local THEME = {
-    BG          = Color3.fromRGB(14, 14, 18),
-    SIDEBAR     = Color3.fromRGB(10, 10, 14),
-    CARD        = Color3.fromRGB(20, 20, 26),
-    CARD2       = Color3.fromRGB(24, 24, 32),
-    ACCENT      = Color3.fromRGB(100, 170, 255),
-    ACCENT2     = Color3.fromRGB(80, 130, 220),
-    TEXT        = Color3.fromRGB(220, 220, 230),
-    SUBTEXT     = Color3.fromRGB(120, 120, 140),
-    ON          = Color3.fromRGB(100, 200, 120),
-    OFF         = Color3.fromRGB(50, 50, 65),
-    STROKE      = Color3.fromRGB(40, 40, 55),
-    STROKE_ACC  = Color3.fromRGB(80, 130, 220),
+    BG          = Color3.fromRGB(10, 10, 10),
+    SIDEBAR     = Color3.fromRGB(6, 6, 6),
+    CARD        = Color3.fromRGB(16, 16, 16),
+    CARD2       = Color3.fromRGB(22, 22, 22),
+    ACCENT      = Color3.fromRGB(220, 220, 220),
+    ACCENT2     = Color3.fromRGB(180, 180, 180),
+    TEXT        = Color3.fromRGB(230, 230, 230),
+    SUBTEXT     = Color3.fromRGB(100, 100, 100),
+    ON          = Color3.fromRGB(210, 210, 210),
+    OFF         = Color3.fromRGB(35, 35, 35),
+    STROKE      = Color3.fromRGB(30, 30, 30),
+    STROKE_ACC  = Color3.fromRGB(80, 80, 80),
     WHITE       = Color3.fromRGB(255, 255, 255),
-    DANGER      = Color3.fromRGB(255, 80, 80),
-    GOLD        = Color3.fromRGB(255, 200, 80),
+    DANGER      = Color3.fromRGB(200, 70, 70),
+    GOLD        = Color3.fromRGB(180, 160, 100),
 }
 
 local GUI_W = 480
 local GUI_H = 520
-local TAB_W = 115
+local TAB_W = 130
 
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name         = "BladeBallCheat"
@@ -437,7 +475,7 @@ _tbfix.BorderSizePixel = 0
 local TitleDot = Instance.new("Frame", TitleBar)
 TitleDot.Size = UDim2.new(0,8,0,8)
 TitleDot.Position = UDim2.new(0,14,0.5,-4)
-TitleDot.BackgroundColor3 = THEME.ACCENT
+TitleDot.BackgroundColor3 = Color3.fromRGB(255,255,255)
 TitleDot.BorderSizePixel = 0
 Instance.new("UICorner", TitleDot).CornerRadius = UDim.new(1,0)
 
@@ -445,24 +483,57 @@ local TitleLabel = Instance.new("TextLabel", TitleBar)
 TitleLabel.Size = UDim2.new(0,160,1,0)
 TitleLabel.Position = UDim2.new(0,30,0,0)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "BladeBall Cheat"
-TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Text = "bladeball"
+TitleLabel.Font = Enum.Font.Gotham
 TitleLabel.TextColor3 = THEME.TEXT
-TitleLabel.TextSize = 15
+TitleLabel.TextSize = 14
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 local _tls = Instance.new("UIStroke", TitleLabel)
 _tls.Color = Color3.fromRGB(0,0,0)
 _tls.Thickness = 1
 
 local HintLabel = Instance.new("TextLabel", TitleBar)
-HintLabel.Size = UDim2.new(0,110,1,0)
-HintLabel.Position = UDim2.new(1,-118,0,0)
+HintLabel.Size = UDim2.new(0,80,1,0)
+HintLabel.Position = UDim2.new(1,-124,0,0)
 HintLabel.BackgroundTransparency = 1
-HintLabel.Text = "INSERT · toggle"
+HintLabel.Text = "INSERT · hide"
 HintLabel.Font = Enum.Font.Gotham
 HintLabel.TextColor3 = THEME.SUBTEXT
 HintLabel.TextSize = 11
 HintLabel.TextXAlignment = Enum.TextXAlignment.Right
+
+-- Collapse/expand button
+local CollapseBtn = Instance.new("TextButton", TitleBar)
+CollapseBtn.Size = UDim2.new(0,28,0,28)
+CollapseBtn.Position = UDim2.new(1,-36,0.5,-14)
+CollapseBtn.BackgroundColor3 = THEME.CARD
+CollapseBtn.Text = "▼"
+CollapseBtn.Font = Enum.Font.GothamBold
+CollapseBtn.TextColor3 = THEME.SUBTEXT
+CollapseBtn.TextSize = 12
+CollapseBtn.BorderSizePixel = 0
+Instance.new("UICorner", CollapseBtn).CornerRadius = UDim.new(0,7)
+local _cbs = Instance.new("UIStroke", CollapseBtn)
+_cbs.Color = THEME.STROKE
+_cbs.Thickness = 1
+
+local guiCollapsed = false
+CollapseBtn.MouseButton1Click:Connect(function()
+    guiCollapsed = not guiCollapsed
+    local targetH = guiCollapsed and 42 or GUI_H
+    local targetShadowH = guiCollapsed and 42+16 or GUI_H+16
+    CollapseBtn.Text = guiCollapsed and "▲" or "▼"
+    CollapseBtn.TextColor3 = guiCollapsed and THEME.TEXT or THEME.SUBTEXT
+    TweenService:Create(Main, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.new(0, GUI_W, 0, targetH)
+    }):Play()
+    TweenService:Create(ShadowFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.new(0, GUI_W+16, 0, targetShadowH)
+    }):Play()
+    Sidebar.Visible = not guiCollapsed
+    Divider.Visible = not guiCollapsed
+    Content.Visible = not guiCollapsed
+end)
 
 -- ── SIDEBAR ──────────────────────────────────────────────
 local Sidebar = Instance.new("Frame", Main)
@@ -502,13 +573,14 @@ Content.ClipsDescendants = true
 local tabs = {}
 local activeTab = nil
 
-local TAB_ICONS = {Combat="⚔", Visual="👁", Misc="⚙", Avatar="👤"}
+local TAB_ICONS = {Combat="—", Visual="—", Misc="—", Avatar="—"}
 
 local function switchTab(name)
     for n, t in pairs(tabs) do
         local on = (n == name)
         t.page.Visible = on
-        t.btn.TextColor3 = on and THEME.TEXT or THEME.SUBTEXT
+        t.btn.Font = on and Enum.Font.GothamBold or Enum.Font.Gotham
+    t.btn.TextColor3 = on and THEME.TEXT or THEME.SUBTEXT
         t.btn.BackgroundColor3 = on and THEME.CARD or Color3.fromRGB(0,0,0)
         t.btn.BackgroundTransparency = on and 0 or 1
         t.bar.Visible = on
@@ -524,8 +596,8 @@ local function createTab(name)
     btn.BackgroundColor3 = THEME.CARD
     btn.BackgroundTransparency = 1
     btn.BorderSizePixel = 0
-    btn.Text = icon .. "  " .. name
-    btn.Font = Enum.Font.GothamBold
+    btn.Text = name
+    btn.Font = Enum.Font.Gotham
     btn.TextColor3 = THEME.SUBTEXT
     btn.TextSize = 13
     btn.TextXAlignment = Enum.TextXAlignment.Left
@@ -542,7 +614,7 @@ local function createTab(name)
     local bar = Instance.new("Frame", btn)
     bar.Size = UDim2.new(0,3,0.55,0)
     bar.Position = UDim2.new(0,0,0.225,0)
-    bar.BackgroundColor3 = THEME.ACCENT
+    bar.BackgroundColor3 = Color3.fromRGB(255,255,255)
     bar.BorderSizePixel = 0
     bar.Visible = false
     Instance.new("UICorner", bar).CornerRadius = UDim.new(1,0)
@@ -552,7 +624,7 @@ local function createTab(name)
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
     page.ScrollBarThickness = 3
-    page.ScrollBarImageColor3 = THEME.ACCENT2
+    page.ScrollBarImageColor3 = Color3.fromRGB(60,60,60)
     page.CanvasSize = UDim2.new(0,0,0,0)
     page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     page.Visible = false
@@ -582,10 +654,10 @@ local function addSection(page, title)
     local lbl = Instance.new("TextLabel", f)
     lbl.Size = UDim2.new(1,0,1,0)
     lbl.BackgroundTransparency = 1
-    lbl.Text = "  " .. string.upper(title)
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextColor3 = THEME.ACCENT
-    lbl.TextSize = 10
+    lbl.Text = title
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextColor3 = THEME.SUBTEXT
+    lbl.TextSize = 11
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     local _ls = Instance.new("UIStroke", lbl)
     _ls.Color = Color3.new(0,0,0)
@@ -683,7 +755,7 @@ local function addSlider(page, label, cfgKey, min, max, step, onChange)
     valLbl.BackgroundTransparency = 1
     valLbl.Text = tostring(CFG[cfgKey])
     valLbl.Font = Enum.Font.GothamBold
-    valLbl.TextColor3 = THEME.ACCENT
+    valLbl.TextColor3 = THEME.TEXT
     valLbl.TextSize = 13
     valLbl.TextXAlignment = Enum.TextXAlignment.Right
 
@@ -700,7 +772,7 @@ local function addSlider(page, label, cfgKey, min, max, step, onChange)
     local pct0 = (CFG[cfgKey] - min) / (max - min)
     local fill = Instance.new("Frame", track)
     fill.Size = UDim2.new(pct0,0,1,0)
-    fill.BackgroundColor3 = THEME.ACCENT
+    fill.BackgroundColor3 = Color3.fromRGB(200,200,200)
     fill.BorderSizePixel = 0
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
 
@@ -712,7 +784,7 @@ local function addSlider(page, label, cfgKey, min, max, step, onChange)
     handle.BorderSizePixel = 0
     Instance.new("UICorner", handle).CornerRadius = UDim.new(1,0)
     local _hs = Instance.new("UIStroke", handle)
-    _hs.Color = THEME.ACCENT
+    _hs.Color = Color3.fromRGB(160,160,160)
     _hs.Thickness = 1.5
 
     local dragging = false
@@ -761,7 +833,7 @@ local function addDropdown(page, label, cfgKey, options)
     local dd = Instance.new("TextButton", row)
     dd.Size = UDim2.new(1,-24,0,28)
     dd.Position = UDim2.new(0,12,0,26)
-    dd.BackgroundColor3 = THEME.CARD2
+    dd.BackgroundColor3 = Color3.fromRGB(18,18,18)
     dd.Text = "  " .. tostring(CFG[cfgKey]) .. "  ▾"
     dd.Font = Enum.Font.Gotham
     dd.TextColor3 = THEME.TEXT
@@ -785,24 +857,24 @@ end
 local function addButton(page, label, color, onClick)
     local btn = Instance.new("TextButton", page)
     btn.Size = UDim2.new(1,0,0,36)
-    btn.BackgroundColor3 = color or THEME.ACCENT2
+    btn.BackgroundColor3 = color or Color3.fromRGB(28,28,28)
     btn.BorderSizePixel = 0
     btn.Text = label
     btn.Font = Enum.Font.GothamBold
-    btn.TextColor3 = THEME.WHITE
+    btn.TextColor3 = THEME.TEXT
     btn.TextSize = 13
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0,8)
     local _bs = Instance.new("UIStroke", btn)
-    _bs.Color = color and color:Lerp(Color3.new(1,1,1), 0.3) or THEME.ACCENT
+    _bs.Color = color and color:Lerp(Color3.new(1,1,1), 0.15) or Color3.fromRGB(45,45,45)
     _bs.Thickness = 1
     local _tls = Instance.new("UIStroke", Instance.new("TextLabel"))
     btn.MouseButton1Click:Connect(function()
         TweenService:Create(btn, TweenInfo.new(0.08), {
-            BackgroundColor3 = color and color:Lerp(Color3.new(0,0,0),0.2) or THEME.ACCENT
+            BackgroundColor3 = color and color:Lerp(Color3.new(0,0,0),0.2) or Color3.fromRGB(40,40,40)
         }):Play()
         task.delay(0.12, function()
             TweenService:Create(btn, TweenInfo.new(0.08), {
-                BackgroundColor3 = color or THEME.ACCENT2
+                BackgroundColor3 = color or Color3.fromRGB(28,28,28)
             }):Play()
         end)
         if onClick then onClick() end
@@ -861,7 +933,7 @@ local function addColorRow(page, label, r,g,b, onApply)
     local applyBtn = Instance.new("TextButton", row)
     applyBtn.Size = UDim2.new(0,60,0,26)
     applyBtn.Position = UDim2.new(1,-68,0.5,-13)
-    applyBtn.BackgroundColor3 = THEME.ACCENT2
+    applyBtn.BackgroundColor3 = Color3.fromRGB(28,28,28)
     applyBtn.Text = "Apply"
     applyBtn.Font = Enum.Font.GothamBold
     applyBtn.TextColor3 = THEME.WHITE
@@ -921,10 +993,10 @@ addToggle(mt.page, "Low Gravity", "Gravity", applyGravity)
 -- AVATAR TAB
 local at = createTab("Avatar")
 addSection(at.page, "Quick Add")
-addLabel(at.page, "⚠ Requires InsertService perms", THEME.GOLD)
-addButton(at.page, "🦴  Add Korblox Leg", Color3.fromRGB(80,60,120), addKorblox)
-addButton(at.page, "💀  Add Headless Head", Color3.fromRGB(40,40,50), addHeadless)
-addButton(at.page, "🗑  Remove All Accessories", Color3.fromRGB(160,50,50), removeAllAccessories)
+addLabel(at.page, "⚠ Uses HumanoidDescription — visual only", THEME.GOLD)
+addButton(at.page, "Add Korblox Leg", Color3.fromRGB(22,22,22), addKorblox)
+addButton(at.page, "Add Headless Head", Color3.fromRGB(18,18,18), addHeadless)
+addButton(at.page, "Remove All Accessories", Color3.fromRGB(40,20,20), removeAllAccessories)
 addSection(at.page, "Body Color Presets")
 addColorRow(at.page, "⚫ Default Black", 17,17,17, applyBodyColor)
 addColorRow(at.page, "⬜ White", 240,240,240, applyBodyColor)
@@ -965,10 +1037,10 @@ _ibs.Thickness = 1
 local idBtn = Instance.new("TextButton", idRow)
 idBtn.Size = UDim2.new(0,66,1,-8)
 idBtn.Position = UDim2.new(1,-70,0,4)
-idBtn.BackgroundColor3 = THEME.ACCENT2
+idBtn.BackgroundColor3 = Color3.fromRGB(28,28,28)
 idBtn.Text = "Add"
-idBtn.Font = Enum.Font.GothamBold
-idBtn.TextColor3 = THEME.WHITE
+idBtn.Font = Enum.Font.Gotham
+idBtn.TextColor3 = THEME.TEXT
 idBtn.TextSize = 13
 idBtn.BorderSizePixel = 0
 Instance.new("UICorner", idBtn).CornerRadius = UDim.new(0,6)
@@ -990,7 +1062,7 @@ switchTab("Combat")
 local spamBtn = Instance.new("TextButton", ScreenGui)
 spamBtn.Size = UDim2.new(0,100,0,44)
 spamBtn.Position = UDim2.new(0.5,-50,1,-64)
-spamBtn.BackgroundColor3 = THEME.ACCENT2
+spamBtn.BackgroundColor3 = Color3.fromRGB(28,28,28)
 spamBtn.Text = "SPAM"
 spamBtn.Font = Enum.Font.GothamBold
 spamBtn.TextColor3 = THEME.WHITE
@@ -998,7 +1070,7 @@ spamBtn.TextSize = 14
 spamBtn.BorderSizePixel = 0
 Instance.new("UICorner", spamBtn).CornerRadius = UDim.new(0,10)
 local _spamS = Instance.new("UIStroke", spamBtn)
-_spamS.Color = THEME.ACCENT
+_spamS.Color = Color3.fromRGB(60,60,60)
 _spamS.Thickness = 1.5
 local _spamTS = Instance.new("UIStroke", spamBtn)
 _spamTS.Color = Color3.new(0,0,0)
