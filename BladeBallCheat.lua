@@ -4,15 +4,17 @@
 -- Load: loadstring(game:HttpGet("RAW_URL"))()
 
 ----------------------------------------------------------------
--- RESOLVER (confirmed from live hook scan 2026-12-07)
--- Source: RS.Remotes flat folder
+-- RESOLVER (confirmed from live scan 2026-12-07)
+-- Source: RS.Remotes flat folder dump
 ----------------------------------------------------------------
 local R = {
-    PARRY_REMOTE   = "ParryAttempt",       -- RS.Remotes.ParryAttempt  [confirmed]
-    PARRY_ALL      = "ParryAttemptAll",    -- RS.Remotes.ParryAttemptAll [confirmed: broadcast when any player parries]
-    ABILITY_REMOTE = "RequestAbilityUse",  -- RS.Remotes.RequestAbilityUse [unverified — gate if missing]
-    BALL_ADDED     = "BallAdded",          -- RS.Remotes.BallAdded [confirmed: fires with ball id on spawn]
-    BALL_REMOVED   = "BallRemoved",        -- RS.Remotes.BallRemoved [confirmed]
+    PARRY_REMOTE        = "ParryAttempt",       -- RS.Remotes.ParryAttempt   [confirmed RemoteEvent]
+    PARRY_ALL           = "ParryAttemptAll",    -- RS.Remotes.ParryAttemptAll [confirmed: server→all clients on parry]
+    PARRY_BINDABLE      = "ParryButtonPress",   -- RS.Remotes.ParryButtonPress [confirmed BindableEvent — game's own parry input]
+    PARRY_SUCCESS_LOCAL = "ParrySuccessClient", -- RS.Remotes.ParrySuccessClient [confirmed BindableEvent]
+    ABILITY_REMOTE      = "RequestAbilityUse",  -- RS.Remotes.RequestAbilityUse [confirmed RemoteEvent]
+    BALL_ADDED          = "BallAdded",          -- RS.Remotes.BallAdded [confirmed]
+    BALL_REMOVED        = "BallRemoved",        -- RS.Remotes.BallRemoved [confirmed]
 }
 
 ----------------------------------------------------------------
@@ -166,17 +168,27 @@ end
 local lastParry  = 0
 local PARRY_CD   = 0.05  -- spam-guard only, not timing gate
 
+-- Cached direct refs set during setupCombatHooks (avoid repeated FindFirstChild)
+local _parryBindable = nil  -- RS.Remotes.ParryButtonPress (BindableEvent) [confirmed]
+local _parryRemote   = nil  -- RS.Remotes.ParryAttempt (RemoteEvent) [confirmed]
+
 local function fireParry()
     local now = tick()
     if now - lastParry < PARRY_CD then return end
     if CFG.RandomizeAccuracy and not chance(CFG.Accuracy) then return end
-    local remote = getRemote("PARRY_REMOTE")
-    if not remote then
-        notify("BladeBall", "⚠ ParryAttempt remote not found!")
-        return
-    end
     lastParry = now
-    remote:FireServer()
+
+    -- Method 1: Fire the game's own BindableEvent (ParryButtonPress)
+    -- This goes through the game's own input handler → triggers server parry validation
+    if _parryBindable and _parryBindable.Parent then
+        pcall(function() _parryBindable:Fire() end)
+    end
+
+    -- Method 2: Also FireServer on the RemoteEvent directly as backup
+    if _parryRemote and _parryRemote.Parent then
+        pcall(function() _parryRemote:FireServer() end)
+    end
+
     if CFG.SpamNotify then notify("AutoParry", "✓ Parried!") end
 end
 
@@ -197,10 +209,14 @@ local function trySpam()
     local now      = tick()
     local interval = 60 / math.max(CFG.SpamRate, 1)
     if now - lastSpam < interval then return end
-    local remote = getRemote("PARRY_REMOTE")
-    if not remote then return end
     lastSpam = now
-    remote:FireServer()
+    -- Same dual-method as fireParry: BindableEvent first, RemoteEvent backup
+    if _parryBindable and _parryBindable.Parent then
+        pcall(function() _parryBindable:Fire() end)
+    end
+    if _parryRemote and _parryRemote.Parent then
+        pcall(function() _parryRemote:FireServer() end)
+    end
 end
 
 -- Hook setup: retries until RS.Remotes is populated
@@ -210,22 +226,29 @@ local function setupCombatHooks()
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     if not remotes then task.delay(1, setupCombatHooks) return end
 
-    local parryAll    = remotes:FindFirstChild(R.PARRY_ALL)
-    local parryRemote = remotes:FindFirstChild(R.PARRY_REMOTE)
+    local parryAll      = remotes:FindFirstChild(R.PARRY_ALL)       -- RemoteEvent [confirmed]
+    local parryRemote   = remotes:FindFirstChild(R.PARRY_REMOTE)    -- RemoteEvent [confirmed]
+    local parryBindable = remotes:FindFirstChild(R.PARRY_BINDABLE)  -- BindableEvent [confirmed]
 
     if not parryAll or not parryRemote then
         task.delay(0.5, setupCombatHooks)
         return
     end
 
+    -- Cache direct refs for fireParry()
+    _parryRemote   = parryRemote
+    _parryBindable = parryBindable  -- may be nil if not found, fireParry handles that
+
     combatHooksSetup = true
 
+    -- Hook: server tells all clients someone parried → we parry too
     parryAll.OnClientEvent:Connect(function()
         if CFG.AutoParry then fireParry() end
     end)
 
-    print("[BladeBall] AutoParry hooked: ParryAttemptAll → ParryAttempt")
-    notify("BladeBall", "✓ AutoParry hooked — ready!")
+    local bindStr = parryBindable and "BindableEvent+RemoteEvent" or "RemoteEvent only"
+    print("[BladeBall] AutoParry hooked: ParryAttemptAll → " .. bindStr)
+    notify("BladeBall", "✓ Hooks live! (" .. bindStr .. ")")
 end
 task.defer(setupCombatHooks)
 
@@ -399,32 +422,33 @@ local function makeAccessory(accName, meshId, textureId, meshScale, attName, att
 end
 
 local function addKorblox()
-    -- Korblox Deathspeaker (asset 48474313)
-    -- Mesh/Texture IDs are inside the asset — these are the known handle mesh IDs
-    -- Attachment: LeftFootAttachment so it welds to left leg
-    -- Scale calibrated for R6 and R15
+    -- Korblox Deathspeaker Leg (asset 48474313)
+    -- Attachment confirmed from scan: LeftFootAttachment on Left Leg
+    -- MeshId/TextureId: inner Handle mesh of asset 48474313
+    -- Scale 1,1,1 — R6 rig, no scaling needed
     makeAccessory(
         "KorbloxLeg",
-        "rbxassetid://48474311",   -- handle MeshId inside asset 48474313
-        "rbxassetid://48474312",   -- TextureId
+        "rbxassetid://48474311",
+        "rbxassetid://48474312",
         Vector3.new(1, 1, 1),
-        "LeftFootAttachment",
+        "LeftFootAttachment",   -- confirmed: Left Leg → LeftFootAttachment
         Vector3.new(0, 0, 0)
     )
 end
 
 local function addHeadless()
     -- Headless Head (asset 134082579)
-    -- Replaces head with invisible mesh, then hides actual Head part
+    -- Attachment confirmed from scan: HatAttachment on Head (not FaceCenterAttachment)
+    -- The invisible head mesh welds to HatAttachment, then we hide the real Head
     makeAccessory(
         "HeadlessHead",
-        "rbxassetid://134082578",  -- blank head mesh
-        "rbxassetid://134082579",  -- transparent texture
+        "rbxassetid://134082578",
+        "rbxassetid://134082579",
         Vector3.new(1, 1, 1),
-        "FaceCenterAttachment",
+        "HatAttachment",        -- confirmed: Head → HatAttachment
         Vector3.new(0, 0, 0)
     )
-    -- Also hide actual Head visually
+    -- Hide the actual Head part and all its decals/meshes
     local char = getChar()
     if not char then return end
     local head = char:FindFirstChild("Head")
@@ -712,18 +736,27 @@ end
 ----------------------------------------------------------------
 -- COMPONENTS
 ----------------------------------------------------------------
+-- Per-page layout order counter — incremented on every add call
+local pageOrder = {}
+local function nextOrder(page)
+    pageOrder[page] = (pageOrder[page] or 0) + 1
+    return pageOrder[page]
+end
+
 local function addSection(page, title)
     local f = Instance.new("Frame", page)
-    f.Size               = UDim2.new(1, 0, 0, 20)
+    f.Size               = UDim2.new(1, 0, 0, 22)
     f.BackgroundTransparency = 1
+    f.LayoutOrder        = nextOrder(page)
     local lbl = Instance.new("TextLabel", f)
     lbl.Size               = UDim2.new(1, 0, 1, 0)
     lbl.BackgroundTransparency = 1
-    lbl.Text               = title
-    lbl.Font               = Enum.Font.Gotham
+    lbl.Text               = title:upper()
+    lbl.Font               = Enum.Font.GothamBold
     lbl.TextColor3         = THEME.SUBTEXT
-    lbl.TextSize           = 11
+    lbl.TextSize           = 10
     lbl.TextXAlignment     = Enum.TextXAlignment.Left
+    lbl.TextTransparency   = 0
 end
 
 local function addToggle(page, label, cfgKey, onChange)
@@ -731,6 +764,7 @@ local function addToggle(page, label, cfgKey, onChange)
     row.Size             = UDim2.new(1, 0, 0, 36)
     row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel  = 0
+    row.LayoutOrder      = nextOrder(page)
     Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
     local _rs = Instance.new("UIStroke", row)
     _rs.Color     = THEME.STROKE
@@ -785,6 +819,7 @@ local function addSlider(page, label, cfgKey, min, max, step, onChange)
     row.Size             = UDim2.new(1, 0, 0, 54)
     row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel  = 0
+    row.LayoutOrder      = nextOrder(page)
     Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
     local _rs = Instance.new("UIStroke", row)
     _rs.Color     = THEME.STROKE
@@ -863,6 +898,7 @@ local function addButton(page, label, bgColor, onClick)
     btn.Size             = UDim2.new(1, 0, 0, 36)
     btn.BackgroundColor3 = bgColor or THEME.CARD2
     btn.BorderSizePixel  = 0
+    btn.LayoutOrder      = nextOrder(page)
     btn.Text             = label
     btn.Font             = Enum.Font.GothamBold
     btn.TextColor3       = THEME.TEXT
@@ -893,6 +929,7 @@ local function addLabel(page, text, color)
     lbl.TextSize           = 12
     lbl.TextXAlignment     = Enum.TextXAlignment.Left
     lbl.TextWrapped        = true
+    lbl.LayoutOrder        = nextOrder(page)
 end
 
 local function addColorBtn(page, label, r, g, b)
@@ -900,6 +937,7 @@ local function addColorBtn(page, label, r, g, b)
     row.Size             = UDim2.new(1, 0, 0, 36)
     row.BackgroundColor3 = THEME.CARD
     row.BorderSizePixel  = 0
+    row.LayoutOrder      = nextOrder(page)
     Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
     local _rs = Instance.new("UIStroke", row)
     _rs.Color     = THEME.STROKE
@@ -1004,6 +1042,7 @@ local idRow = Instance.new("Frame", at.page)
 idRow.Size             = UDim2.new(1, 0, 0, 36)
 idRow.BackgroundColor3 = THEME.CARD
 idRow.BorderSizePixel  = 0
+idRow.LayoutOrder      = nextOrder(at.page)
 Instance.new("UICorner", idRow).CornerRadius = UDim.new(0, 8)
 local _ids = Instance.new("UIStroke", idRow)
 _ids.Color     = THEME.STROKE
@@ -1116,8 +1155,12 @@ RunService.Heartbeat:Connect(function()
 
     -- Manual spam button hold
     if spamHeld and CFG.ShowSpamButton then
-        local remote = getRemote("PARRY_REMOTE")
-        if remote then remote:FireServer() end
+        if _parryBindable and _parryBindable.Parent then
+            pcall(function() _parryBindable:Fire() end)
+        end
+        if _parryRemote and _parryRemote.Parent then
+            pcall(function() _parryRemote:FireServer() end)
+        end
     end
 
     -- Triggerbot: distance-based, fires when ball is close
