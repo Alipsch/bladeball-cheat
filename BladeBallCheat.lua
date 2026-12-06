@@ -8,13 +8,16 @@
 -- Source: RS.Remotes flat folder dump
 ----------------------------------------------------------------
 local R = {
-    PARRY_REMOTE        = "ParryAttempt",       -- RS.Remotes.ParryAttempt   [confirmed RemoteEvent]
-    PARRY_ALL           = "ParryAttemptAll",    -- RS.Remotes.ParryAttemptAll [confirmed: server→all clients on parry]
-    PARRY_BINDABLE      = "ParryButtonPress",   -- RS.Remotes.ParryButtonPress [confirmed BindableEvent — game's own parry input]
-    PARRY_SUCCESS_LOCAL = "ParrySuccessClient", -- RS.Remotes.ParrySuccessClient [confirmed BindableEvent]
-    ABILITY_REMOTE      = "RequestAbilityUse",  -- RS.Remotes.RequestAbilityUse [confirmed RemoteEvent]
-    BALL_ADDED          = "BallAdded",          -- RS.Remotes.BallAdded [confirmed]
-    BALL_REMOVED        = "BallRemoved",        -- RS.Remotes.BallRemoved [confirmed]
+    PARRY_REMOTE        = "ParryAttempt",       -- [confirmed RemoteEvent] live dump 2026-12-07
+    PARRY_ALL           = "ParryAttemptAll",    -- [confirmed RemoteEvent] server→all clients on any parry
+    PARRY_BINDABLE      = "ParryButtonPress",   -- [confirmed BindableEvent] game's own parry input path
+    PARRY_TESTER        = "ParryTester",        -- [confirmed BindableEvent] internal parry trigger
+    PARRY_SUCCESS_LOCAL = "ParrySuccessClient", -- [confirmed BindableEvent]
+    PARRY_SUCCESS_ALL   = "ParrySuccessAll",    -- [confirmed RemoteEvent]
+    ABILITY_REMOTE      = "RequestAbilityUse",  -- [confirmed RemoteEvent]
+    BALL_ADDED          = "BallAdded",          -- [confirmed RemoteEvent]
+    BALL_REMOVED        = "BallRemoved",        -- [confirmed RemoteEvent]
+    UNPARRY             = "UnParry",            -- [confirmed RemoteEvent]
 }
 
 ----------------------------------------------------------------
@@ -166,16 +169,25 @@ end
 -- This is the confirmed correct approach from live hook scan.
 ----------------------------------------------------------------
 local lastParry = 0
-local PARRY_CD  = 0.15  -- minimum seconds between parry fires
+local PARRY_CD  = 0.1  -- minimum seconds between parry fires
 
--- Cached RemoteEvent ref — set in setupCombatHooks, retried if nil
-local _parryRemote = nil  -- RS.Remotes.ParryAttempt (RemoteEvent) [confirmed]
+-- Cached refs — set in setupCombatHooks [all confirmed from live dump 2026-12-07]
+local _parryRemote   = nil  -- ParryAttempt   [RemoteEvent]
+local _parryBindable = nil  -- ParryButtonPress [BindableEvent]
+local _parryTester   = nil  -- ParryTester      [BindableEvent]
 
 local function fireParry()
     local now = tick()
     if now - lastParry < PARRY_CD then return end
     if CFG.RandomizeAccuracy and not chance(CFG.Accuracy) then return end
     lastParry = now
+    -- Fire all three parry methods — game accepts whichever is valid
+    if _parryTester and _parryTester.Parent then
+        pcall(function() _parryTester:Fire() end)
+    end
+    if _parryBindable and _parryBindable.Parent then
+        pcall(function() _parryBindable:Fire() end)
+    end
     if _parryRemote and _parryRemote.Parent then
         pcall(function() _parryRemote:FireServer() end)
     end
@@ -200,6 +212,12 @@ local function trySpam()
     local interval = 60 / math.max(CFG.SpamRate, 1)
     if now - lastSpam < interval then return end
     lastSpam = now
+    if _parryTester and _parryTester.Parent then
+        pcall(function() _parryTester:Fire() end)
+    end
+    if _parryBindable and _parryBindable.Parent then
+        pcall(function() _parryBindable:Fire() end)
+    end
     if _parryRemote and _parryRemote.Parent then
         pcall(function() _parryRemote:FireServer() end)
     end
@@ -225,18 +243,22 @@ local function setupCombatHooks()
     end
 
     _parryRemote   = parryRemote
+    _parryBindable = remotes:FindFirstChild(R.PARRY_BINDABLE)  -- BindableEvent
+    _parryTester   = remotes:FindFirstChild(R.PARRY_TESTER)    -- BindableEvent
     combatHooksSetup = true
 
-    -- Secondary hook: server broadcasts when anyone parries → fire immediately too
-    -- Helps when ball speed is high enough that distance check is too slow
+    -- Hook: server tells all clients when anyone parries → fire immediately
     if parryAll then
         parryAll.OnClientEvent:Connect(function()
             if CFG.AutoParry then fireParry() end
         end)
     end
 
-    print("[BladeBall] Combat hooks live — parry remote: " .. parryRemote.ClassName)
-    notify("BladeBall", "✓ Hooks live!")
+    local methods = "RemoteEvent"
+    if _parryBindable then methods = methods .. "+BindableEvent(ParryButtonPress)" end
+    if _parryTester   then methods = methods .. "+BindableEvent(ParryTester)" end
+    print("[BladeBall] Combat hooks live — methods: " .. methods)
+    notify("BladeBall", "✓ Hooks live! " .. methods)
 end
 task.defer(setupCombatHooks)
 
@@ -598,21 +620,15 @@ local _cbs = Instance.new("UIStroke", CollapseBtn)
 _cbs.Color     = THEME.STROKE
 _cbs.Thickness = 1
 
--- Sidebar
+-- Sidebar — transparent bg, just the tab buttons
 local Sidebar = Instance.new("Frame", Main)
-Sidebar.Name             = "Sidebar"
-Sidebar.Size             = UDim2.new(0, TAB_W, 1, -42)
-Sidebar.Position         = UDim2.new(0, 0, 0, 42)
-Sidebar.BackgroundColor3 = THEME.SIDEBAR
-Sidebar.BorderSizePixel  = 0
-Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 12)
-local _sbfix = Instance.new("Frame", Sidebar)
-_sbfix.Size             = UDim2.new(0.5, 0, 1, 0)
-_sbfix.Position         = UDim2.new(0.5, 0, 0, 0)
-_sbfix.BackgroundColor3 = THEME.SIDEBAR
-_sbfix.BorderSizePixel  = 0
+Sidebar.Name                 = "Sidebar"
+Sidebar.Size                 = UDim2.new(0, TAB_W, 1, -42)
+Sidebar.Position             = UDim2.new(0, 0, 0, 42)
+Sidebar.BackgroundTransparency = 1
+Sidebar.BorderSizePixel      = 0
 local _sbl = Instance.new("UIListLayout", Sidebar)
-_sbl.Padding   = UDim.new(0, 2)
+_sbl.Padding   = UDim.new(0, 4)
 _sbl.SortOrder = Enum.SortOrder.LayoutOrder
 local _sbp = Instance.new("UIPadding", Sidebar)
 _sbp.PaddingTop   = UDim.new(0, 8)
