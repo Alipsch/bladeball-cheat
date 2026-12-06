@@ -165,30 +165,20 @@ end
 -- We respond immediately with ParryAttempt:FireServer().
 -- This is the confirmed correct approach from live hook scan.
 ----------------------------------------------------------------
-local lastParry  = 0
-local PARRY_CD   = 0.05  -- spam-guard only, not timing gate
+local lastParry = 0
+local PARRY_CD  = 0.15  -- minimum seconds between parry fires
 
--- Cached direct refs set during setupCombatHooks (avoid repeated FindFirstChild)
-local _parryBindable = nil  -- RS.Remotes.ParryButtonPress (BindableEvent) [confirmed]
-local _parryRemote   = nil  -- RS.Remotes.ParryAttempt (RemoteEvent) [confirmed]
+-- Cached RemoteEvent ref — set in setupCombatHooks, retried if nil
+local _parryRemote = nil  -- RS.Remotes.ParryAttempt (RemoteEvent) [confirmed]
 
 local function fireParry()
     local now = tick()
     if now - lastParry < PARRY_CD then return end
     if CFG.RandomizeAccuracy and not chance(CFG.Accuracy) then return end
     lastParry = now
-
-    -- Method 1: Fire the game's own BindableEvent (ParryButtonPress)
-    -- This goes through the game's own input handler → triggers server parry validation
-    if _parryBindable and _parryBindable.Parent then
-        pcall(function() _parryBindable:Fire() end)
-    end
-
-    -- Method 2: Also FireServer on the RemoteEvent directly as backup
     if _parryRemote and _parryRemote.Parent then
         pcall(function() _parryRemote:FireServer() end)
     end
-
     if CFG.SpamNotify then notify("AutoParry", "✓ Parried!") end
 end
 
@@ -210,45 +200,43 @@ local function trySpam()
     local interval = 60 / math.max(CFG.SpamRate, 1)
     if now - lastSpam < interval then return end
     lastSpam = now
-    -- Same dual-method as fireParry: BindableEvent first, RemoteEvent backup
-    if _parryBindable and _parryBindable.Parent then
-        pcall(function() _parryBindable:Fire() end)
-    end
     if _parryRemote and _parryRemote.Parent then
         pcall(function() _parryRemote:FireServer() end)
     end
 end
 
--- Hook setup: retries until RS.Remotes is populated
+-- AutoParry via Heartbeat: fires when ball is within parry range of local player
+-- Range 10 studs = roughly the game's parry hitbox based on typical Blade Ball mechanics
+-- Also hooks ParryAttemptAll as secondary trigger (someone else parried → we try too)
+local CFG_PARRY_RANGE = 10  -- studs, untuned — adjust if parrying too early/late
+
 local combatHooksSetup = false
 local function setupCombatHooks()
     if combatHooksSetup then return end
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     if not remotes then task.delay(1, setupCombatHooks) return end
 
-    local parryAll      = remotes:FindFirstChild(R.PARRY_ALL)       -- RemoteEvent [confirmed]
-    local parryRemote   = remotes:FindFirstChild(R.PARRY_REMOTE)    -- RemoteEvent [confirmed]
-    local parryBindable = remotes:FindFirstChild(R.PARRY_BINDABLE)  -- BindableEvent [confirmed]
+    local parryRemote = remotes:FindFirstChild(R.PARRY_REMOTE)
+    local parryAll    = remotes:FindFirstChild(R.PARRY_ALL)
 
-    if not parryAll or not parryRemote then
+    if not parryRemote then
         task.delay(0.5, setupCombatHooks)
         return
     end
 
-    -- Cache direct refs for fireParry()
     _parryRemote   = parryRemote
-    _parryBindable = parryBindable  -- may be nil if not found, fireParry handles that
-
     combatHooksSetup = true
 
-    -- Hook: server tells all clients someone parried → we parry too
-    parryAll.OnClientEvent:Connect(function()
-        if CFG.AutoParry then fireParry() end
-    end)
+    -- Secondary hook: server broadcasts when anyone parries → fire immediately too
+    -- Helps when ball speed is high enough that distance check is too slow
+    if parryAll then
+        parryAll.OnClientEvent:Connect(function()
+            if CFG.AutoParry then fireParry() end
+        end)
+    end
 
-    local bindStr = parryBindable and "BindableEvent+RemoteEvent" or "RemoteEvent only"
-    print("[BladeBall] AutoParry hooked: ParryAttemptAll → " .. bindStr)
-    notify("BladeBall", "✓ Hooks live! (" .. bindStr .. ")")
+    print("[BladeBall] Combat hooks live — parry remote: " .. parryRemote.ClassName)
+    notify("BladeBall", "✓ Hooks live!")
 end
 task.defer(setupCombatHooks)
 
@@ -729,6 +717,10 @@ local function createTab(name)
 
     local tab = {btn=btn, page=page, bar=bar, name=name}
     tabs[name] = tab
+    -- count after insert so each tab gets a unique LayoutOrder
+    local tabCount = 0
+    for _ in pairs(tabs) do tabCount = tabCount + 1 end
+    btn.LayoutOrder = tabCount
     btn.MouseButton1Click:Connect(function() switchTab(name) end)
     return tab
 end
@@ -1163,7 +1155,19 @@ RunService.Heartbeat:Connect(function()
         end
     end
 
-    -- Triggerbot: distance-based, fires when ball is close
+    -- AutoParry: distance-based — fires when ball enters parry range
+    if CFG.AutoParry then
+        local ballPos = getBallPos()
+        local root    = getHRP()
+        if ballPos and root then
+            local dist = (root.Position - ballPos).Magnitude
+            if dist <= CFG_PARRY_RANGE then
+                fireParry()
+            end
+        end
+    end
+
+    -- Triggerbot: separate wider range check (manual range slider)
     if CFG.Triggerbot then
         local ballPos = getBallPos()
         local root    = getHRP()
